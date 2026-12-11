@@ -1,0 +1,137 @@
+import { useEffect, useRef, useState } from 'react';
+import { BrowserMultiFormatReader } from '@zxing/browser';
+import { Camera, X } from 'lucide-react';
+
+type ScanResult = { name: string; requiresExpiry: boolean };
+type Props = {
+  isArabic: boolean;
+  onClose: () => void;
+  onDetected: (code: string) => Promise<ScanResult>;
+};
+
+export default function BarcodeScannerModal({ isArabic, onClose, onDetected }: Props) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const controlsRef = useRef<{ stop: () => void } | null>(null);
+  const onDetectedRef = useRef(onDetected);
+  onDetectedRef.current = onDetected;
+  const lastScanned = useRef(new Map<string, number>());
+  const processing = useRef(new Set<string>());
+  const [status, setStatus] = useState('');
+  const [flash, setFlash] = useState(false);
+  const t = (ar: string, en: string) => isArabic ? ar : en;
+
+  useEffect(() => {
+    let active = true;
+    const reader = new BrowserMultiFormatReader();
+    const video = videoRef.current;
+    if (!video) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setStatus(t('الكاميرا غير متاحة في هذا المتصفح أو عنوان الموقع غير آمن', 'Camera access is unavailable in this browser or the page is not secure'));
+      return;
+    }
+    if (!window.isSecureContext) {
+      setStatus(t('تشغيل الكاميرا يتطلب HTTPS أو localhost', 'Camera access requires HTTPS or localhost'));
+      return;
+    }
+    setStatus(t('جارٍ تشغيل الكاميرا...', 'Starting camera...'));
+    let stream: MediaStream | null = null;
+    const handleResult = async (result: { getText: () => string } | undefined) => {
+      if (!active || !result) return;
+      const code = result.getText().trim();
+      const now = Date.now();
+      if (!code || processing.current.has(code) || now - (lastScanned.current.get(code) || 0) < 1500) return;
+      processing.current.add(code);
+      try {
+        const scanned = await onDetectedRef.current(code);
+        if (!active) return;
+        lastScanned.current.set(code, Date.now());
+        setFlash(true);
+        window.setTimeout(() => setFlash(false), 350);
+        setStatus(scanned.requiresExpiry
+          ? t(`تمت إضافة ${scanned.name}. أدخل تاريخ الانتهاء في النموذج.`, `${scanned.name} added. Enter its expiry date in the form.`)
+          : t(`تمت إضافة ${scanned.name}`, `${scanned.name} added`));
+        try {
+          const audio = new AudioContext();
+          const oscillator = audio.createOscillator();
+          const gain = audio.createGain();
+          oscillator.frequency.value = 880;
+          gain.gain.setValueAtTime(0.06, audio.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.09);
+          oscillator.connect(gain).connect(audio.destination);
+          oscillator.start();
+          oscillator.stop(audio.currentTime + 0.09);
+          void audio.close();
+        } catch { /* Audio feedback is optional when the browser blocks audio. */ }
+      } catch (error) {
+        if (active) setStatus(error instanceof Error ? error.message : t('تعذر العثور على الصنف', 'Item lookup failed'));
+      } finally {
+        processing.current.delete(code);
+      }
+    };
+    void (async () => {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+        });
+        if (!active) {
+          stream.getTracks().forEach(track => track.stop());
+          return;
+        }
+        video.srcObject = stream;
+        const controls = await reader.decodeFromVideoElement(video, handleResult);
+        if (!active) {
+          controls.stop();
+          return;
+        }
+        controlsRef.current = controls;
+        if (!video.videoWidth || !video.videoHeight) throw new Error(t('بدأت الكاميرا دون صورة؛ أعد المحاولة أو تحقق من اختيار الكاميرا', 'The camera started without a video image. Retry or check the selected camera.'));
+        setStatus(t('الكاميرا جاهزة؛ وجّهها نحو الباركود', 'Camera ready. Point it at a barcode.'));
+      } catch (error) {
+        controlsRef.current?.stop();
+        controlsRef.current = null;
+        stream?.getTracks().forEach(track => track.stop());
+        if (!active) return;
+        const name = error instanceof DOMException ? error.name : '';
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+          setStatus(t('تم رفض إذن الكاميرا؛ اسمح للمتصفح باستخدام الكاميرا ثم أعد المحاولة', 'Camera permission was denied. Allow camera access in the browser and try again.'));
+        } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+          setStatus(t('لا توجد كاميرا متاحة على هذا الجهاز', 'No camera is available on this device'));
+        } else if (name === 'NotReadableError' || name === 'TrackStartError') {
+          setStatus(t('الكاميرا مستخدمة من تطبيق آخر؛ أغلقه وأعد المحاولة', 'The camera is being used by another application. Close it and try again.'));
+        } else {
+          setStatus(error instanceof Error ? error.message : t('تعذر تشغيل الكاميرا', 'Could not start the camera'));
+        }
+      }
+    })();
+    return () => {
+      active = false;
+      controlsRef.current?.stop();
+      controlsRef.current = null;
+      for (const track of stream?.getTracks() || []) track.stop();
+      video.pause();
+      video.srcObject = null;
+    };
+  }, [isArabic]);
+
+  return (
+    <div className="modal-backdrop scanner-backdrop">
+      <section className="lookup-modal scanner-dialog" role="dialog" aria-modal="true" aria-labelledby="scanner-title">
+        <header className="modal-heading scanner-heading">
+          <div><span className="eyebrow"><span className="eyebrow-line" />{t('إدخال الصنف', 'ITEM ENTRY')}</span><h2 id="scanner-title">{t('قارئ الباركود', 'Barcode scanner')}</h2></div>
+          <button type="button" className="secondary-button scanner-close" onClick={onClose}><X size={15} />{t('إغلاق الكاميرا', 'Close camera')}</button>
+        </header>
+        <div className={`scanner-frame ${flash ? 'scanner-flash' : ''}`}>
+          <video ref={videoRef} muted playsInline />
+          <div className="scanner-guide" aria-hidden="true"><i /></div>
+          <Camera className="scanner-camera-icon" size={17} />
+        </div>
+        <div className="scanner-status" role="status">{status || t('بانتظار قراءة الباركود', 'Waiting for barcode')}</div>
+      </section>
+    </div>
+  );
+}

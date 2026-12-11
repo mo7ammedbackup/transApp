@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.env
+.env.production
+*.log
+.DS_Store
+frontend/android/.gradle/
+frontend/android/build/
+frontend/android/app/build/
