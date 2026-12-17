@@ -95,7 +95,7 @@ class AccessDeniedError extends Error {
 }
 
 function sessionClaims(session) {
-  const { iat, exp, nbf, iss, aud, ...claims } = session;
+  const { iat, exp, nbf, iss, aud, jti, ...claims } = session;
   return claims;
 }
 
