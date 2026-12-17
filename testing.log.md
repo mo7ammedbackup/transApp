@@ -115,3 +115,12 @@
 - `npm run build --workspace frontend`: passed TypeScript checking and Vite production build.
 - `npm run android:apk:debug --workspace frontend`: passed web build, Capacitor Android sync and Gradle `assembleDebug`; APK: `frontend/android/app/build/outputs/apk/debug/app-debug.apk`.
 - Barcode camera behavior, audio output, quantity/price focus timing, and sidebar menu interactions were not exercised on a physical Android device. No Oracle writes or runtime API changes were made.
+
+
+## 2026-12-17 — المرحلة 1 (دفعة أولى)
+
+- مراجعة ساكنة للتعديلات المقترحة: فحص انتقال JWT وسياق الجلسة من localStorage إلى مخزن Android داخل العملية وsessionStorage للويب.
+- مراجعة ساكنة: التحقق من تحويل رفض صلاحية الإضافة إلى HTTP 403 وإعادة التحقق قبل استدعاء إجراءات الحفظ.
+- لم يتم تشغيل `npm test` أو `npm run build` أو Android Gradle build في هذه البيئة؛ لا توجد نتيجة اختبار تشغيلية يمكن إعلانها.
+- لم يتم اختبار Android فعلياً أو Oracle فعلياً.
+- اختبار حالة المستخدم الموقوف غير ممكن قبل معرفة عمود الحالة وقيمه في USER_R.

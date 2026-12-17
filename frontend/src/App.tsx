@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, checkServerHealth, getConnectionSettings, isConnectionConfigured, setConnectionSettings, setToken, type ConnectionSettings, type HealthCheckResult } from './api';
+import { api, checkServerHealth, getConnectionSettings, isConnectionConfigured, setConnectionSettings, setAuthState, clearAuthState, getAuthSession, type ConnectionSettings, type HealthCheckResult } from './api';
 import { ArrowLeft, ArrowRight, Bell, Boxes, ChevronDown, CircleHelp, ClipboardList, FileText, Globe2, LogOut, MoreHorizontal, PackageSearch, Plus, RefreshCw, Search, Settings2, ShieldCheck, Sparkles, X } from 'lucide-react';
 import PurchasingDocumentForm, { type CreatedDocument } from './PurchasingDocumentForm';
 import PurchasingSettings from './PurchasingSettings';
@@ -17,7 +17,6 @@ type PurchaseSummary = {
   local_currency: string;
 };
 const emptySummary: PurchaseSummary = { total_records: 0, pending_count: 0, supplier_count: 0, total_local: 0, local_currency: '' };
-const initialSession = localStorage.getItem('erp-session');
 const REMEMBERED_LOGIN_KEY = 'erp-login-context';
 
 type RememberedLogin = { username: string; branch: string; year: string; activity: string };
@@ -140,7 +139,7 @@ function normalizeDocuments(rows: Record<string, unknown>[], kind: 'request' | '
 }
 
 export default function App() {
-  const [session, setSession] = useState<Session | null>(initialSession ? JSON.parse(initialSession) as Session : null);
+  const [session, setSession] = useState<Session | null>(() => getAuthSession() as Session | null);
   const [language, setLanguage] = useState<1 | 2>(session?.lang_no === 2 ? 2 : 1);
   const [documents, setDocuments] = useState<PurchaseDocument[]>([]);
   const [summary, setSummary] = useState<PurchaseSummary>(emptySummary);
@@ -227,10 +226,10 @@ export default function App() {
         fiscal_year: Number(form.get('year')), activity_no: form.get('activity'), lang_no: Number(form.get('language')),
       }) });
       if (!result.token || !result.session) throw new Error('لم يتم إنشاء الجلسة');
-      setToken(result.token);
+      await setAuthState(result.token, result.session);
       setSession(result.session as Session);
       setLanguage(Number(form.get('language')) as 1 | 2);
-      localStorage.setItem('erp-session', JSON.stringify(result.session));
+
       localStorage.setItem(REMEMBERED_LOGIN_KEY, JSON.stringify({
         username: String(form.get('username') || '').trim(),
         branch: String(form.get('branch') || '').trim(),
@@ -242,8 +241,8 @@ export default function App() {
     finally { setBusy(false); }
   }
 
-  function signOut() {
-    setToken(null);
+  async function signOut() {
+    await clearAuthState();
     setSession(null);
     setCreateOpen(false);
     setCreateMenuOpen(false);
@@ -253,7 +252,7 @@ export default function App() {
     setSelected(null);
     setLines([]);
     setNotice('');
-    localStorage.removeItem('erp-session');
+
   }
 
   async function changeLanguage() {
@@ -262,9 +261,9 @@ export default function App() {
     try {
       const result = await api<Session>('/auth/language', { method: 'POST', body: JSON.stringify({ lang_no: next }) });
       if (result.token && result.session) {
-        setToken(result.token);
+        await setAuthState(result.token, result.session);
         setSession(result.session as Session);
-        localStorage.setItem('erp-session', JSON.stringify(result.session));
+
       }
     } catch (error) { setNotice(error instanceof Error ? error.message : 'تعذر تغيير اللغة'); }
   }
@@ -300,9 +299,9 @@ export default function App() {
   async function handleDocumentCreated(createdDocument: CreatedDocument) {
     setCreateOpen(false);
     setDocumentMode(createdDocument.kind);
-    setToken(createdDocument.token);
+    await setAuthState(createdDocument.token, createdDocument.session);
     setSession(createdDocument.session as Session);
-    localStorage.setItem('erp-session', JSON.stringify(createdDocument.session));
+
     setBusy(true);
     try {
       const endpoint = createdDocument.kind === 'request' ? 'requests' : 'orders';

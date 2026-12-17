@@ -86,6 +86,13 @@ const purchaseRequestSchema = z.object({
   lines: z.array(purchaseOrderLineSchema).min(1).max(100),
 }).strict();
 
+class AccessDeniedError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'AccessDeniedError';
+  }
+}
+
 function sessionClaims(session) {
   const { iat, exp, nbf, iss, aud, ...claims } = session;
   return claims;
@@ -354,7 +361,7 @@ async function getPurchaseAccess(connection, session) {
 async function requirePurchaseAccess(connection, session, kind, action) {
   const access = await getPurchaseAccess(connection, session);
   if (!access[kind]?.[action]) {
-    throw new OraclePackageError(action === 'add'
+    throw new AccessDeniedError(action === 'add'
       ? 'لا يملك المستخدم صلاحية إضافة هذا النوع من مستندات الشراء لهذا الفرع'
       : 'لا يملك المستخدم صلاحية عرض هذا النوع من مستندات الشراء لهذا الفرع');
   }
@@ -818,7 +825,7 @@ app.get('/api/v1/purchasing/orders', async (req, res) => {
       page_no: pageNo, page_size: pageSize, total_records: data.total, summary: data.summary,
     });
   } catch (error) {
-    if (error instanceof OraclePackageError) return res.status(403).json(failure(403, error.message, session.db_schema));
+    if (error instanceof AccessDeniedError) return res.status(403).json(failure(403, error.message, session.db_schema));
     console.error('Oracle purchase order query failed:', error?.code || error?.message);
     res.status(503).json(failure(503, 'تعذر تحميل أوامر الشراء من Oracle', session.db_schema));
   }
@@ -899,7 +906,7 @@ app.get('/api/v1/purchasing/requests', async (req, res) => {
       page_no: pageNo, page_size: pageSize, total_records: data.total, summary: data.summary,
     });
   } catch (error) {
-    if (error instanceof OraclePackageError) return res.status(403).json(failure(403, error.message, session.db_schema));
+    if (error instanceof AccessDeniedError) return res.status(403).json(failure(403, error.message, session.db_schema));
     console.error('Oracle purchase request query failed:', error?.code || error?.message);
     res.status(503).json(failure(503, 'تعذر تحميل طلبات الشراء من Oracle', session.db_schema));
   }
@@ -945,7 +952,7 @@ app.get('/api/v1/purchasing/requests/:reqSer/details', async (req, res) => {
     });
     send(req, res, rows);
   } catch (error) {
-    if (error instanceof OraclePackageError) return res.status(403).json(failure(403, error.message, session.db_schema));
+    if (error instanceof AccessDeniedError) return res.status(403).json(failure(403, error.message, session.db_schema));
     console.error('Oracle purchase request detail query failed:', error?.code || error?.message);
     res.status(503).json(failure(503, 'تعذر تحميل تفاصيل طلب الشراء من Oracle', session.db_schema));
   }
@@ -1085,6 +1092,12 @@ app.post('/api/v1/purchasing/requests', async (req, res) => {
         description: request.description,
         lines: normalizedLines,
       }, requestSession, vendorName, externalSerial, oracleDate);
+      // Re-check immediately before the irreversible Oracle package call.
+      await requirePurchaseAccess(connection, requestSession, 'request', 'add');
+      const latestRequestActivities = await getPurchaseActivities(connection, requestSession);
+      if (!latestRequestActivities.some(activity => activity.code === requestSession.activity_no)) {
+        throw new AccessDeniedError('تم إلغاء صلاحية النشاط قبل حفظ طلب الشراء');
+      }
       const oracle = await getOracleDriver();
       submissionStage = 'calling Oracle purchase-request insert package';
       const procedureResult = await connection.execute(
@@ -1111,6 +1124,7 @@ app.post('/api/v1/purchasing/requests', async (req, res) => {
     });
     res.json({ ...envelope([result], {}, session.db_schema), token, session: updatedSession });
   } catch (error) {
+    if (error instanceof AccessDeniedError) return res.status(403).json(failure(403, error.message, session.db_schema));
     if (error instanceof OraclePackageError) {
       const status = Number(error.code) === 20999 ? 409 : 422;
       return res.status(status).json(failure(status, error.message, session.db_schema));
@@ -1272,6 +1286,12 @@ app.post('/api/v1/purchasing/orders', async (req, res) => {
         }),
       };
       const requestXml = buildPurchaseOrderXml(normalizedOrder, orderSession, vendorName, currencyRate, externalSerial, oracleDate);
+      // Re-check immediately before the irreversible Oracle package call.
+      await requirePurchaseAccess(connection, orderSession, 'order', 'add');
+      const latestOrderActivities = await getPurchaseActivities(connection, orderSession);
+      if (!latestOrderActivities.some(activity => activity.code === orderSession.activity_no)) {
+        throw new AccessDeniedError('تم إلغاء صلاحية النشاط قبل حفظ أمر الشراء');
+      }
       const oracle = await getOracleDriver();
       submissionStage = 'calling Oracle order insert package';
       const procedureResult = await connection.execute(
@@ -1298,6 +1318,7 @@ app.post('/api/v1/purchasing/orders', async (req, res) => {
     });
     res.json({ ...envelope([result], {}, session.db_schema), token, session: updatedSession });
   } catch (error) {
+    if (error instanceof AccessDeniedError) return res.status(403).json(failure(403, error.message, session.db_schema));
     if (error instanceof OraclePackageError) {
       const status = Number(error.code) === 20999 ? 409 : 422;
       return res.status(status).json(failure(status, error.message, session.db_schema));
@@ -1347,7 +1368,7 @@ app.get('/api/v1/purchasing/orders/:poSer/details', async (req, res) => {
     });
     send(req, res, rows);
   } catch (error) {
-    if (error instanceof OraclePackageError) return res.status(403).json(failure(403, error.message, session.db_schema));
+    if (error instanceof AccessDeniedError) return res.status(403).json(failure(403, error.message, session.db_schema));
     console.error('Oracle purchase order detail query failed:', error?.code || error?.message);
     res.status(503).json(failure(503, 'تعذر تحميل تفاصيل أمر الشراء من Oracle', session.db_schema));
   }

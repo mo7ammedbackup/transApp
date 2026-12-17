@@ -1,4 +1,4 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
 
 export type Envelope<T> = {
@@ -21,6 +21,15 @@ export type ConnectionSettings = {
 };
 
 const SETTINGS_KEY = 'erp-connection-settings';
+const AUTH_STATE_KEY = 'erp-process-auth';
+
+type AuthState = { token: string; session: Record<string, unknown> };
+type ProcessSessionPlugin = {
+  get(): Promise<{ value: string | null }>;
+  set(options: { value: string }): Promise<void>;
+  clear(): Promise<void>;
+};
+const ProcessSession = registerPlugin<ProcessSessionPlugin>('ProcessSession');
 export const EMPTY_CONNECTION_SETTINGS: ConnectionSettings = {
   serverAddress: '',
   port: '',
@@ -145,17 +154,80 @@ export async function checkServerHealth(settings: ConnectionSettings, timeoutMs 
   }
 }
 
-let token: string | null = localStorage.getItem('erp-token');
+let token: string | null = null;
+let authSession: Record<string, unknown> | null = null;
+let sessionContext: Record<string, unknown> = {};
 
-export function setToken(value: string | null) {
-  token = value;
-  if (value) localStorage.setItem('erp-token', value);
-  else localStorage.removeItem('erp-token');
+function applyAuthState(raw: string | null) {
+  token = null;
+  authSession = null;
+  sessionContext = {};
+  if (!raw) return;
+  try {
+    const parsed = JSON.parse(raw) as Partial<AuthState>;
+    if (typeof parsed.token !== 'string' || !parsed.token || !parsed.session || typeof parsed.session !== 'object') return;
+    token = parsed.token;
+    authSession = parsed.session;
+    sessionContext = parsed.session;
+  } catch {
+    console.warn('Discarding an invalid process-scoped authentication state.');
+  }
+}
+
+export async function initializeAuthState() {
+  // Remove credentials persisted by older app versions. A new Android process
+  // must never revive an authentication token from disk.
+  try {
+    localStorage.removeItem('erp-token');
+    localStorage.removeItem('erp-session');
+  } catch { /* Storage may be unavailable in restricted browser contexts. */ }
+
+  if (Capacitor.getPlatform() === 'android') {
+    try {
+      const stored = await ProcessSession.get();
+      applyAuthState(stored.value);
+    } catch (error) {
+      console.error('Could not read the Android process session; requiring sign-in.', error);
+      applyAuthState(null);
+      try { await ProcessSession.clear(); } catch { /* Remain signed out if the plugin is unavailable. */ }
+    }
+    return;
+  }
+
+  try {
+    applyAuthState(sessionStorage.getItem(AUTH_STATE_KEY));
+  } catch (error) {
+    console.error('Could not read the browser-tab session; requiring sign-in.', error);
+    applyAuthState(null);
+  }
+}
+
+export function getAuthSession() {
+  return authSession;
+}
+
+export async function setAuthState(value: string, session: Record<string, unknown>) {
+  const serialized = JSON.stringify({ token: value, session } satisfies AuthState);
+  applyAuthState(serialized);
+  if (Capacitor.getPlatform() === 'android') {
+    await ProcessSession.set({ value: serialized });
+  } else {
+    sessionStorage.setItem(AUTH_STATE_KEY, serialized);
+  }
+}
+
+export async function clearAuthState() {
+  applyAuthState(null);
+  try { sessionStorage.removeItem(AUTH_STATE_KEY); } catch { /* Native platform may not expose browser storage. */ }
+  try {
+    if (Capacitor.getPlatform() === 'android') await ProcessSession.clear();
+  } catch (error) {
+    console.error('Could not clear the Android process session.', error);
+  }
 }
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<Envelope<T> & { token?: string; session?: Record<string, unknown> }> {
-  let context: Record<string, unknown> = {};
-  try { context = JSON.parse(localStorage.getItem('erp-session') || '{}') as Record<string, unknown>; } catch { context = {}; }
+  const context = sessionContext;
   const url = getApiUrl(path);
   let response: Response;
   try {
