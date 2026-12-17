@@ -123,7 +123,7 @@ app.post('/api/v1/auth/login', async (req, res) => {
           "SELECT SYS_CONTEXT('USERENV','SESSION_USER'), SYS_CONTEXT('USERENV','PROXY_USER'), SYS_CONTEXT('USERENV','CURRENT_SCHEMA') FROM DUAL",
         );
         const userResult = await connection.execute(
-          'SELECT U_ID, PASSWORD FROM USER_R WHERE U_ID = :username',
+          'SELECT U_ID, PASSWORD, NVL(INACTIVE, 0) FROM USER_R WHERE U_ID = :username',
           { username: value.username },
           { maxRows: 1 },
         );
@@ -136,6 +136,10 @@ app.post('/api/v1/auth/login', async (req, res) => {
       const storedPassword = user?.[1] == null ? null : decryptLegacyPassword(String(user[1]));
       if (!user || String(user[0]) !== value.username || storedPassword !== value.password) {
         return res.status(401).json(failure(401, 'رقم المستخدم أو كلمة المرور غير صحيحة', schema));
+      }
+      // INACTIVE=1 means suspended. NVL treats NULL as active (0).
+      if (Number(user[2]) === 1) {
+        return res.status(403).json(failure(403, 'هذا المستخدم موقوف، يرجى مراجعة مسؤول النظام', schema));
       }
       const session = {
         usr_no: String(user[0]), brn_no: value.branch_no, comp_no: Number(process.env.ERP_COMPANY_CODE || 1),
