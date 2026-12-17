@@ -34,6 +34,7 @@ if (process.env.NODE_ENV === 'production' && corsOrigins.length === 0) {
   throw new Error('Set CORS_ORIGIN to the allowed web and Android app origins before starting in production');
 }
 const cacheTtl = 15 * 60 * 1000;
+const revokedTokens = new Map();
 const loginSchema = z.object({
   username: z.string().min(1).max(64), password: z.string().min(1).max(128),
   branch_no: z.string().min(1).max(10),
@@ -99,7 +100,7 @@ function sessionClaims(session) {
 }
 
 function signSession(session) {
-  return jwt.sign(sessionClaims(session), secret, { expiresIn: '8h', issuer: 'erp-platform' });
+  return jwt.sign(sessionClaims(session), secret, { expiresIn: '8h', issuer: 'erp-platform', jwtid: randomUUID() });
 }
 
 app.use(helmet());
@@ -140,7 +141,7 @@ app.post('/api/v1/auth/login', async (req, res) => {
         usr_no: String(user[0]), brn_no: value.branch_no, comp_no: Number(process.env.ERP_COMPANY_CODE || 1),
         year: value.fiscal_year, activity_no: value.activity_no, lang_no: value.lang_no, db_schema: schema,
       };
-      const token = jwt.sign(session, secret, { expiresIn: '8h', issuer: 'erp-platform' });
+      const token = signSession(session);
       return res.json({ ...envelope([session], {}, schema), token, session });
     } catch (error) {
       await closeSchemaPool(schema).catch(() => {});
@@ -165,8 +166,24 @@ app.use('/api/v1', (req, res, next) => {
   try {
     req.session = jwt.verify(token, secret, { issuer: 'erp-platform' });
     resolveSchema(req.session.db_schema);
+    const now = Math.floor(Date.now() / 1000);
+    for (const [jti, expiresAt] of revokedTokens) {
+      if (expiresAt <= now) revokedTokens.delete(jti);
+    }
+    if (req.session.jti && revokedTokens.has(req.session.jti)) {
+      return res.status(401).json(failure(401, 'تم إنهاء الجلسة، يرجى تسجيل الدخول مجدداً'));
+    }
+    req.authTokenId = req.session.jti;
+    req.authTokenExpiresAt = req.session.exp;
     next();
   } catch { res.status(401).json(failure(401, 'الجلسة غير صالحة أو منتهية')); }
+});
+
+app.post('/api/v1/auth/logout', (req, res) => {
+  if (req.authTokenId && req.authTokenExpiresAt) {
+    revokedTokens.set(req.authTokenId, req.authTokenExpiresAt);
+  }
+  res.json(envelope([{ logged_out: true }], {}, req.session.db_schema));
 });
 
 app.post('/api/v1/auth/language', (req, res) => {

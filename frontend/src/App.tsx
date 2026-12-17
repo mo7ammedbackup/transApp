@@ -242,6 +242,11 @@ export default function App() {
   }
 
   async function signOut() {
+    try {
+      await api('/auth/logout', { method: 'POST' });
+    } catch (error) {
+      console.warn('Server logout could not be confirmed; clearing local authentication anyway.', error);
+    }
     await clearAuthState();
     setSession(null);
     setCreateOpen(false);
