@@ -34,6 +34,7 @@ if (process.env.NODE_ENV === 'production' && corsOrigins.length === 0) {
   throw new Error('Set CORS_ORIGIN to the allowed web and Android app origins before starting in production');
 }
 const cacheTtl = 15 * 60 * 1000;
+const revokedTokens = new Map();
 const loginSchema = z.object({
   username: z.string().min(1).max(64), password: z.string().min(1).max(128),
   branch_no: z.string().min(1).max(10),
@@ -86,13 +87,20 @@ const purchaseRequestSchema = z.object({
   lines: z.array(purchaseOrderLineSchema).min(1).max(100),
 }).strict();
 
+class AccessDeniedError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'AccessDeniedError';
+  }
+}
+
 function sessionClaims(session) {
-  const { iat, exp, nbf, iss, aud, ...claims } = session;
+  const { iat, exp, nbf, iss, aud, jti, ...claims } = session;
   return claims;
 }
 
 function signSession(session) {
-  return jwt.sign(sessionClaims(session), secret, { expiresIn: '8h', issuer: 'erp-platform' });
+  return jwt.sign(sessionClaims(session), secret, { expiresIn: '8h', issuer: 'erp-platform', jwtid: randomUUID() });
 }
 
 app.use(helmet());
@@ -115,7 +123,7 @@ app.post('/api/v1/auth/login', async (req, res) => {
           "SELECT SYS_CONTEXT('USERENV','SESSION_USER'), SYS_CONTEXT('USERENV','PROXY_USER'), SYS_CONTEXT('USERENV','CURRENT_SCHEMA') FROM DUAL",
         );
         const userResult = await connection.execute(
-          'SELECT U_ID, PASSWORD FROM USER_R WHERE U_ID = :username',
+          'SELECT U_ID, PASSWORD, NVL(INACTIVE, 0) FROM USER_R WHERE U_ID = :username',
           { username: value.username },
           { maxRows: 1 },
         );
@@ -129,11 +137,15 @@ app.post('/api/v1/auth/login', async (req, res) => {
       if (!user || String(user[0]) !== value.username || storedPassword !== value.password) {
         return res.status(401).json(failure(401, 'رقم المستخدم أو كلمة المرور غير صحيحة', schema));
       }
+      // INACTIVE=1 means suspended. NVL treats NULL as active (0).
+      if (Number(user[2]) === 1) {
+        return res.status(403).json(failure(403, 'هذا المستخدم موقوف، يرجى مراجعة مسؤول النظام', schema));
+      }
       const session = {
         usr_no: String(user[0]), brn_no: value.branch_no, comp_no: Number(process.env.ERP_COMPANY_CODE || 1),
         year: value.fiscal_year, activity_no: value.activity_no, lang_no: value.lang_no, db_schema: schema,
       };
-      const token = jwt.sign(session, secret, { expiresIn: '8h', issuer: 'erp-platform' });
+      const token = signSession(session);
       return res.json({ ...envelope([session], {}, schema), token, session });
     } catch (error) {
       await closeSchemaPool(schema).catch(() => {});
@@ -158,8 +170,24 @@ app.use('/api/v1', (req, res, next) => {
   try {
     req.session = jwt.verify(token, secret, { issuer: 'erp-platform' });
     resolveSchema(req.session.db_schema);
+    const now = Math.floor(Date.now() / 1000);
+    for (const [jti, expiresAt] of revokedTokens) {
+      if (expiresAt <= now) revokedTokens.delete(jti);
+    }
+    if (req.session.jti && revokedTokens.has(req.session.jti)) {
+      return res.status(401).json(failure(401, 'تم إنهاء الجلسة، يرجى تسجيل الدخول مجدداً'));
+    }
+    req.authTokenId = req.session.jti;
+    req.authTokenExpiresAt = req.session.exp;
     next();
   } catch { res.status(401).json(failure(401, 'الجلسة غير صالحة أو منتهية')); }
+});
+
+app.post('/api/v1/auth/logout', (req, res) => {
+  if (req.authTokenId && req.authTokenExpiresAt) {
+    revokedTokens.set(req.authTokenId, req.authTokenExpiresAt);
+  }
+  res.json(envelope([{ logged_out: true }], {}, req.session.db_schema));
 });
 
 app.post('/api/v1/auth/language', (req, res) => {
@@ -354,7 +382,7 @@ async function getPurchaseAccess(connection, session) {
 async function requirePurchaseAccess(connection, session, kind, action) {
   const access = await getPurchaseAccess(connection, session);
   if (!access[kind]?.[action]) {
-    throw new OraclePackageError(action === 'add'
+    throw new AccessDeniedError(action === 'add'
       ? 'لا يملك المستخدم صلاحية إضافة هذا النوع من مستندات الشراء لهذا الفرع'
       : 'لا يملك المستخدم صلاحية عرض هذا النوع من مستندات الشراء لهذا الفرع');
   }
@@ -818,7 +846,7 @@ app.get('/api/v1/purchasing/orders', async (req, res) => {
       page_no: pageNo, page_size: pageSize, total_records: data.total, summary: data.summary,
     });
   } catch (error) {
-    if (error instanceof OraclePackageError) return res.status(403).json(failure(403, error.message, session.db_schema));
+    if (error instanceof AccessDeniedError) return res.status(403).json(failure(403, error.message, session.db_schema));
     console.error('Oracle purchase order query failed:', error?.code || error?.message);
     res.status(503).json(failure(503, 'تعذر تحميل أوامر الشراء من Oracle', session.db_schema));
   }
@@ -899,7 +927,7 @@ app.get('/api/v1/purchasing/requests', async (req, res) => {
       page_no: pageNo, page_size: pageSize, total_records: data.total, summary: data.summary,
     });
   } catch (error) {
-    if (error instanceof OraclePackageError) return res.status(403).json(failure(403, error.message, session.db_schema));
+    if (error instanceof AccessDeniedError) return res.status(403).json(failure(403, error.message, session.db_schema));
     console.error('Oracle purchase request query failed:', error?.code || error?.message);
     res.status(503).json(failure(503, 'تعذر تحميل طلبات الشراء من Oracle', session.db_schema));
   }
@@ -945,7 +973,7 @@ app.get('/api/v1/purchasing/requests/:reqSer/details', async (req, res) => {
     });
     send(req, res, rows);
   } catch (error) {
-    if (error instanceof OraclePackageError) return res.status(403).json(failure(403, error.message, session.db_schema));
+    if (error instanceof AccessDeniedError) return res.status(403).json(failure(403, error.message, session.db_schema));
     console.error('Oracle purchase request detail query failed:', error?.code || error?.message);
     res.status(503).json(failure(503, 'تعذر تحميل تفاصيل طلب الشراء من Oracle', session.db_schema));
   }
@@ -1085,6 +1113,12 @@ app.post('/api/v1/purchasing/requests', async (req, res) => {
         description: request.description,
         lines: normalizedLines,
       }, requestSession, vendorName, externalSerial, oracleDate);
+      // Re-check immediately before the irreversible Oracle package call.
+      await requirePurchaseAccess(connection, requestSession, 'request', 'add');
+      const latestRequestActivities = await getPurchaseActivities(connection, requestSession);
+      if (!latestRequestActivities.some(activity => activity.code === requestSession.activity_no)) {
+        throw new AccessDeniedError('تم إلغاء صلاحية النشاط قبل حفظ طلب الشراء');
+      }
       const oracle = await getOracleDriver();
       submissionStage = 'calling Oracle purchase-request insert package';
       const procedureResult = await connection.execute(
@@ -1111,6 +1145,7 @@ app.post('/api/v1/purchasing/requests', async (req, res) => {
     });
     res.json({ ...envelope([result], {}, session.db_schema), token, session: updatedSession });
   } catch (error) {
+    if (error instanceof AccessDeniedError) return res.status(403).json(failure(403, error.message, session.db_schema));
     if (error instanceof OraclePackageError) {
       const status = Number(error.code) === 20999 ? 409 : 422;
       return res.status(status).json(failure(status, error.message, session.db_schema));
@@ -1272,6 +1307,12 @@ app.post('/api/v1/purchasing/orders', async (req, res) => {
         }),
       };
       const requestXml = buildPurchaseOrderXml(normalizedOrder, orderSession, vendorName, currencyRate, externalSerial, oracleDate);
+      // Re-check immediately before the irreversible Oracle package call.
+      await requirePurchaseAccess(connection, orderSession, 'order', 'add');
+      const latestOrderActivities = await getPurchaseActivities(connection, orderSession);
+      if (!latestOrderActivities.some(activity => activity.code === orderSession.activity_no)) {
+        throw new AccessDeniedError('تم إلغاء صلاحية النشاط قبل حفظ أمر الشراء');
+      }
       const oracle = await getOracleDriver();
       submissionStage = 'calling Oracle order insert package';
       const procedureResult = await connection.execute(
@@ -1298,6 +1339,7 @@ app.post('/api/v1/purchasing/orders', async (req, res) => {
     });
     res.json({ ...envelope([result], {}, session.db_schema), token, session: updatedSession });
   } catch (error) {
+    if (error instanceof AccessDeniedError) return res.status(403).json(failure(403, error.message, session.db_schema));
     if (error instanceof OraclePackageError) {
       const status = Number(error.code) === 20999 ? 409 : 422;
       return res.status(status).json(failure(status, error.message, session.db_schema));
@@ -1347,7 +1389,7 @@ app.get('/api/v1/purchasing/orders/:poSer/details', async (req, res) => {
     });
     send(req, res, rows);
   } catch (error) {
-    if (error instanceof OraclePackageError) return res.status(403).json(failure(403, error.message, session.db_schema));
+    if (error instanceof AccessDeniedError) return res.status(403).json(failure(403, error.message, session.db_schema));
     console.error('Oracle purchase order detail query failed:', error?.code || error?.message);
     res.status(503).json(failure(503, 'تعذر تحميل تفاصيل أمر الشراء من Oracle', session.db_schema));
   }

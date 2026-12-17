@@ -117,3 +117,23 @@
 - Added the device-local «التوقف عند الكمية والسعر» preference. Successful scans focus quantity (or required expiry first); after quantity/price edits settle for three seconds, keyboard-wedge scans return to barcode input and camera scans reopen the camera.
 - Removed document-type tabs and the page-level create button. The sidebar still switches request/order registers and now offers a permission-filtered create menu for the selected document type.
 - Updated the README and Arabic project guide. No backend, Oracle, or saved business data was changed.
+
+
+## 2026-12-17 — المرحلة 1: الجلسات والصلاحيات (دفعة أولى)
+
+- أضيف تخزين جلسة Android في ذاكرة عملية التطبيق عبر Capacitor plugin مخصص؛ يعاد الوصول إليها عند إعادة تحميل WebView ما دامت عملية Android حية، وتُفقد عند انتهاء العملية. لم يعد التطبيق يستعيد JWT أو سياق المستخدم من localStorage.
+- في الويب، أصبحت بيانات المصادقة في sessionStorage الخاصة بالتبويب بدلاً من localStorage؛ إعادة تحميل التبويب تبقي الجلسة، وإغلاق التبويب ينهيها.
+- تسجيل الخروج يستدعي API لإنهاء الجلسة، ويضيف معرّف JWT إلى قائمة إبطال مؤقتة في Backend حتى انتهاء الرمز، ثم يمسح حالة المصادقة من الذاكرة/التخزين المؤقت. القائمة داخل ذاكرة الخادم وتُفقد عند إعادة تشغيله.
+- أصبحت حالات رفض صلاحية الشراء تُرجع HTTP 403 صراحة، وأضيفت إعادة تحقق من صلاحية الإضافة والنشاط مباشرة قبل استدعاء إجراء Oracle لحفظ الطلب/الأمر.
+- لم تُجر أي تغييرات على Oracle أو على الجداول/الإجراءات المخزنة.
+- **مكتمل في 2026-12-17:** تم تحديد USER_R.INACTIVE وإضافة رفض تسجيل الدخول عندما تكون القيمة 1؛ القيمتان 0 وNULL تعاملان كحساب نشط.
+- **حد تقني متبقٍ:** إعادة التحقق قبل استدعاء الإجراء تقلل نافذة سباق إلغاء الصلاحية لكنها لا تجعل فحص الصلاحية وكتابة الإجراء معاملة ذرية؛ الإجراء الحالي يستدعى مع P_COMMIT_FLG=1. لا يمكن ضمان rollback عبر هذا الحد دون تعديل الإجراء أو توفير آلية معاملة متوافقة.
+- لم تُشغّل اختبارات Node أو TypeScript أو Android في بيئة محلية ضمن هذه الدفعة؛ يجب تشغيلها قبل اعتماد الدمج.
+
+
+## 2026-12-17 — استكمال فحص حالة المستخدم
+
+- تم اعتماد تعريف عمود USER_R.INACTIVE: القيمة الرقمية 1 تعني موقوف، والقيمة 0 أو NULL تعني نشط.
+- استعلام تسجيل الدخول يقرأ NVL(INACTIVE, 0) مع بيانات المستخدم.
+- بعد التحقق من اسم المستخدم وكلمة المرور، يرفض Backend تسجيل دخول الحساب الموقوف برسالة واضحة ورمز HTTP 403.
+- لم يتم تعديل أي جدول أو عمود أو إجراء Oracle.

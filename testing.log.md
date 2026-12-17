@@ -115,3 +115,20 @@
 - `npm run build --workspace frontend`: passed TypeScript checking and Vite production build.
 - `npm run android:apk:debug --workspace frontend`: passed web build, Capacitor Android sync and Gradle `assembleDebug`; APK: `frontend/android/app/build/outputs/apk/debug/app-debug.apk`.
 - Barcode camera behavior, audio output, quantity/price focus timing, and sidebar menu interactions were not exercised on a physical Android device. No Oracle writes or runtime API changes were made.
+
+
+## 2026-12-17 — المرحلة 1 (دفعة أولى)
+
+- مراجعة ساكنة للتعديلات المقترحة: فحص انتقال JWT وسياق الجلسة من localStorage إلى مخزن Android داخل العملية وsessionStorage للويب.
+- مراجعة ساكنة: التحقق من تحويل رفض صلاحية الإضافة إلى HTTP 403 وإعادة التحقق قبل استدعاء إجراءات الحفظ.
+- مراجعة ساكنة: أضيف مسار تسجيل خروج يبطل JWT بمعرّف jti على الخادم حتى انتهاء صلاحيته؛ قائمة الإبطال في ذاكرة الخادم فقط ولا تصمد أمام إعادة تشغيل backend.
+- لم يتم تشغيل `npm test` أو `npm run build` أو Android Gradle build في هذه البيئة؛ لا توجد نتيجة اختبار تشغيلية يمكن إعلانها.
+- لم يتم اختبار Android فعلياً أو Oracle فعلياً.
+- أصبح فحص حالة المستخدم الموقوف مضافاً وفق USER_R.INACTIVE؛ لا يزال اختبار الحالات الثلاث (1 و0 وNULL) يحتاج اتصالاً بقاعدة اختبار Oracle.
+
+
+## 2026-12-17 — حالة المستخدم الموقوف
+
+- مراجعة ساكنة لاستعلام USER_R: يستخدم NVL(INACTIVE, 0) كي تعامل NULL كحساب نشط.
+- مراجعة ساكنة لترتيب التحقق: يتم التحقق من بيانات الاعتماد أولاً، ثم رفض INACTIVE=1 برمز 403؛ كلمة المرور الخاطئة لا تكشف حالة الحساب.
+- لم يتم تشغيل Oracle integration test أو Node/TypeScript/Android build؛ يلزم اختبار مستخدم نشط وموقوف وNULL في بيئة اختبار.
