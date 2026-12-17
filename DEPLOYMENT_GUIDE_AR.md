@@ -5,10 +5,8 @@
 ## 1. مكونات النظام
 
 ```text
-متصفح الويب أو تطبيق Android
-            │ HTTPS /api/v1
-            ▼
-IIS أو وكيل HTTPS ─────► خدمة Node.js (Express)
+نسخة الويب: HTTPS /api/v1     تطبيق Android: HTTP /api/v1
+            └───────────────► خدمة Node.js (Express)
                                   │ Oracle Net
                                   ▼
                            قاعدة بيانات Oracle
@@ -17,7 +15,7 @@ IIS أو وكيل HTTPS ─────► خدمة Node.js (Express)
 - الواجهة الأمامية لا تتصل بـ Oracle مباشرة؛ لا تضع كلمة مرور Oracle أو كلمة مرور الوكيل داخل ملفات الواجهة أو تطبيق Android.
 - خدمة Node.js وحدها تتصل بـ Oracle باستخدام بيانات `backend\.env`.
 - `PORT` هو منفذ خدمة الويب/API، أما `ORACLE_CONNECT_STRING` فيحدد خادم Oracle ومنفذه. هذان المنفذان مختلفان.
-- يُنصح بنشر الواجهة وAPI عبر HTTPS. لا تعرض منفذ Node أو Oracle مباشرة على الإنترنت.
+- استخدم HTTPS لنسخة الويب. إصدار Android الحالي يستخدم HTTP صراحة؛ شغّله على شبكة خاصة موثوقة فقط، ولا تعرضه على شبكة عامة. لا تعرض منفذ Node أو Oracle مباشرة على الإنترنت.
 
 ## 2. الملفات المطلوبة
 
@@ -27,7 +25,7 @@ IIS أو وكيل HTTPS ─────► خدمة Node.js (Express)
 - مجلدا `backend\` و`frontend\`، بما فيهما `package.json` وملفات المصدر.
 - `frontend\capacitor.config.ts` و`frontend\android\` لبناء تطبيق Android.
 - `backend\.env` يُنشأ على الخادم من `backend\.env.example` ويُعبّأ محلياً؛ لا ترسله بالبريد ولا ترفعه إلى Git.
-- `frontend\.env.production` اختياري لضبط عنوان API الافتراضي عند بناء ملفات الويب وAndroid. أنشئه من `frontend\.env.production.example` وعدّل عنوان المثال.
+- لا يحتاج عنوان Backend إلى ملف بيئة للواجهة؛ يُدخل ويحفظ من إعدادات الاتصال في التطبيق أو المتصفح.
 - مجلد `frontend\dist\` لا يلزم نقله من جهاز التطوير؛ يُنشأ بأمر البناء.
 
 لا تنسخ `node_modules` بين الأجهزة. ثبّت الحزم على الجهاز باستخدام `npm ci`.
@@ -157,19 +155,7 @@ npm run dev:web
 
 في CMD:
 
-```bat
-cd /d C:\ERP\erp-platform
-copy frontend\.env.production.example frontend\.env.production
-notepad frontend\.env.production
-```
-
-اجعل القيمة الافتراضية عنوان API الذي سيستخدمه المتصفح. مثال عند تمرير API عبر نفس نطاق IIS:
-
-```dotenv
-VITE_API_URL=https://erp.example.com/api/v1
-```
-
-ثم ابنِ الواجهة:
+ابنِ الواجهة مباشرة؛ عنوان API يُدخل من شاشة إعدادات الاتصال بعد التشغيل ولا يتطلب إعادة بناء عند تغييره:
 
 ```bat
 npm run build --workspace frontend
@@ -190,9 +176,9 @@ npm run build --workspace frontend
 يتولى IIS ملفات الواجهة ويمرر API إلى عملية Node.js محلية؛ لا يعمل Express كـ IIS/ASP.NET. بعد تثبيت **URL Rewrite** و**ARR** وتفعيل Proxy في ARR:
 
 1. ابنِ الواجهة بالأمر أعلاه ثم انسخ محتويات `frontend\dist\` إلى مجلد الموقع أو تطبيق IIS، مثلاً `C:\inetpub\wwwroot\erp`. أنشئ تطبيق IIS للمجلد إذا كان تحت موقع آخر.
-2. في `backend\.env` اضبط `HOST=127.0.0.1` و`PORT=4000`، واترك `JWT_SECRET` وبيانات Oracle محلية وسرية. اضبط `CORS_ORIGIN` على أصل الموقع الفعلي، مع `https://localhost` لتطبيق Capacitor.
+2. في `backend\.env` اضبط `HOST=127.0.0.1` و`PORT=4000`، واترك `JWT_SECRET` وبيانات Oracle محلية وسرية. اضبط `CORS_ORIGIN` على أصل الموقع الفعلي، مع `https://localhost` لتطبيق Capacitor. لأن Android يستخدم HTTP، وفّر له نقطة API عبر HTTP يمكن الوصول إليها من الشبكة (مثلاً IIS على المنفذ 80 يمرر `/api/v1` إلى Node المحلي، أو عنوان Backend داخلي مربوط بواجهة الشبكة مع قواعد جدار ناري محدودة). لا توجّه الهاتف إلى `127.0.0.1`.
 3. شغّل `npm run start --workspace backend` لاختبار الخدمة، ثم اجعلها تبدأ تلقائياً عند تشغيل Windows عبر **Task Scheduler** (التفاصيل أعلاه). تحقّق من `http://127.0.0.1:4000/health` ومن `/health` عبر IIS.
-4. لأجهزة Android على الشبكة، استخدم عنوان DNS/IP يمكن للهاتف الوصول إليه وشهادة HTTPS موثوقة. في شاشة الدخول افتح إعدادات الاتصال وأدخل البروتوكول `https`، وعنوان الخادم، والمنفذ `443`، والمسار `/api/v1`. لا تستخدم `localhost` في الهاتف لأنه يشير إلى الهاتف نفسه.
+4. لأجهزة Android على الشبكة، استخدم عنوان DNS/IP يمكن للهاتف الوصول إليه. في شاشة الدخول أدخل عنوان الخادم، منفذ API (مثلاً `4000`) ومسار `/api/v1`؛ التطبيق يستخدم HTTP دون اختيار بروتوكول. لا تستخدم `localhost` في الهاتف لأنه يشير إلى الهاتف نفسه. استخدم هذا الاتصال على شبكة خاصة موثوقة فقط لأن بيانات HTTP غير مشفرة.
 
 يتطلب نسخ الملفات إلى `C:\inetpub` وتثبيت مكونات IIS صلاحيات مسؤول. لا تفتح منفذ Node أو Oracle لأجهزة المستخدمين.
 
@@ -217,11 +203,9 @@ npm run build --workspace frontend
 ```bat
 cd /d C:\ERP\erp-platform
 npm ci
-copy frontend\.env.production.example frontend\.env.production
-notepad frontend\.env.production
 ```
 
-ضع عنوان HTTPS الصحيح في `VITE_API_URL`، ثم ابنِ وثبّت ملفات الويب داخل مشروع Android:
+تُخزّن إعدادات الخادم في التطبيق وقت التشغيل؛ لذلك لا يلزم إعداد عنوان API أو إعادة بناء APK عند تغيير الخادم. ابنِ وثبّت ملفات الويب داخل مشروع Android:
 
 ```bat
 npm run android:apk:debug --workspace frontend
@@ -257,32 +241,24 @@ npm run android:add --workspace frontend
 
 ## 8. تغيير عنوان API من الويب أو Android
 
-يمكن ضبط العنوان الافتراضي قبل البناء بواسطة `frontend\.env.production`، أو تغييره من واجهة الدخول على كل جهاز:
+يُضبط العنوان من واجهة الدخول على كل جهاز:
 
 1. سجّل الخروج وافتح شاشة الدخول.
 2. اضغط رمز إعدادات الاتصال.
-3. أدخل البروتوكول، وعنوان خادم API، والمنفذ، ومسار الخدمة.
+3. أدخل عنوان خادم API، والمنفذ، ومسار الخدمة؛ لا يوجد اختيار بروتوكول.
 4. احفظ الإعدادات ثم سجّل الدخول.
 
-مثال لخدمة خلف وكيل HTTPS على نفس النطاق:
+مثال لخادم API يمكن الوصول إليه من جهاز Android:
 
 ```text
-Protocol: HTTPS
-Server address: erp.example.com
-Port: 443
+Server address: 100.77.65.121
+Port: 4000
 Web service path: /api/v1
 ```
 
-مثال إذا كانت API على نطاق مستقل:
+يرسل التطبيق الطلبات إلى `http://100.77.65.121:4000/api/v1` وفحص الصحة إلى `http://100.77.65.121:4000/health`. غيّر القيم من الإعدادات؛ لا تُضمّن IP في APK. يستخدم متصفح الويب HTTPS تلقائياً عندما تكون صفحة الويب نفسها HTTPS، حفاظاً على توافق الويب وسياسة Mixed Content.
 
-```text
-Protocol: HTTPS
-Server address: api.example.com
-Port: 443
-Web service path: /api/v1
-```
-
-هذه الإعدادات تحدد عنوان **Backend API** فقط؛ لا تغيّر عنوان Oracle. تحفظ الواجهة إعدادات الاتصال على الجهاز ولا تحتاج كلمة مرور Oracle.
+هذه الإعدادات تحدد عنوان **Backend API** فقط؛ لا تغيّر عنوان Oracle. تحفظ الواجهة إعدادات الاتصال محلياً في Capacitor Preferences على Android وفي تخزين المتصفح على الويب.
 
 ## 9. تغيير خادم Oracle أو اسمه أو منفذه
 
@@ -292,7 +268,7 @@ Web service path: /api/v1
 ORACLE_CONNECT_STRING=db01.company.local:1521/ORCLPDB1
 ```
 
-استبدل الاسم/العنوان `db01.company.local`، والمنفذ `1521`، واسم الخدمة `ORCLPDB1` بقيم DBA. لا تضع هذا العنوان في `frontend\.env.production` ولا في تطبيق Android. بعد التغيير أعد تشغيل مهمة `ERP Backend API`، وتحقق من قواعد الشبكة بين خادم Backend وOracle.
+استبدل الاسم/العنوان `db01.company.local`، والمنفذ `1521`، واسم الخدمة `ORCLPDB1` بقيم DBA. لا تضع عنوان Oracle في ملفات الواجهة أو تطبيق Android. بعد التغيير أعد تشغيل مهمة `ERP Backend API`، وتحقق من قواعد الشبكة بين خادم Backend وOracle.
 
 لتغيير منفذ خدمة الويب نفسها، غيّر:
 
@@ -304,16 +280,16 @@ PORT=4000
 
 ## 10. ضوابط الشبكة والتشخيص
 
-- في الإنتاج اجعل الواجهة وAPI عبر HTTPS. Android الحديث يمنع عادة اتصالات HTTP غير المشفرة من التطبيق؛ لا تفعّل cleartext على مستوى التطبيق للإنتاج. استخدم شهادة موثوقة على نطاق الخادم.
+- نسخة الويب تستخدم HTTPS عندما تُفتح عبر HTTPS. Android مضبوط عمداً على HTTP مع السماح بـ Cleartext وMixed Content في Capacitor؛ هذا الاتصال غير مشفر ويجب قصره على شبكة داخلية موثوقة. لا يتجاوز التطبيق فحص شهادات HTTPS.
 - يسمح `CORS_ORIGIN` فقط بنطاق الويب و`https://localhost` الخاص بأصل تطبيق Capacitor. إذا ظهرت رسالة CORS، أضف **Origin** الذي يظهر في أدوات المطور، ثم أعد تشغيل Backend. لا تستخدم `*` للنشر.
-- إن تعذر فتح API من جهاز آخر، تحقق من DNS، شهادة TLS، جدار Windows، وإمكانية الوصول إلى منفذ الوكيل HTTPS. لا تجعل منفذ Oracle متاحاً على شبكة المستخدمين.
+- إن تعذر فتح API من جهاز آخر، تحقق من DNS/IP، المنفذ، جدار Windows، وطلب `/health`. عند ظهور خطأ في Android راجع CORS للأصل `https://localhost` وإعداد Cleartext/Mixed Content؛ قد لا يميز WebView بين فشل الشبكة وCORS من رسالة `Failed to fetch` وحدها.
 - إن فشل اتصال Oracle، راجع `ORACLE_CONNECT_STRING` وكلمة مرور الوكيل واسم الخدمة و`Test-NetConnection` وسجل Backend.
 - إن فشل البناء برسالة Java/Gradle، تحقق من `java -version` وأنه يعرض JDK 17، ومن تثبيت Platform 35 وقبول تراخيص Android SDK.
-- يتطلب قارئ الباركود موافقة Android على إذن الكاميرا عند أول استخدام؛ أضف الموقع إلى HTTPS موثوق عند استخدام نسخة الويب.
+- قارئ الباركود يستخدم كاميرا داخل WebView ومكتبة ZXing الحالية؛ يتطلب موافقة Android على إذن الكاميرا عند أول استخدام. بعد الرفض يمكن منح الإذن من إعدادات Android ثم إعادة فتح القارئ. نسخة الويب تحتاج HTTPS أو localhost للكاميرا.
 - اسم التطبيق الظاهر يضبطه `appName` في `frontend\capacitor.config.ts`. غيّره ثم أعد `cap sync android` والبناء. غيّر `appId` قبل أول إصدار فقط؛ تغييره لاحقاً يغيّر هوية التطبيق ويتطلب ترحيلاً يدوياً.
 
 ## 11. ما أُعدّ وما لم يُنشر بعد
 
-أُضيف إعداد IIS للوكيل العكسي ومسارات React، وأصبح عنوان الاستماع للـ Backend قابلاً للضبط عبر `HOST` (استخدم `127.0.0.1` خلف IIS). كما أُضيف workflow لبناء APK تجريبي على GitHub Actions. إعدادات البروتوكول والخادم والمنفذ ومسار API موجودة في شاشة الدخول وتُحفظ على الجهاز.
+أُضيف إعداد IIS للوكيل العكسي ومسارات React، وأصبح عنوان الاستماع للـ Backend قابلاً للضبط عبر `HOST` (استخدم `127.0.0.1` خلف IIS). كما أُضيف workflow لبناء APK تجريبي على GitHub Actions. إعدادات عنوان الخادم والمنفذ ومسار API موجودة في شاشة الدخول وتُحفظ على الجهاز؛ Android يستخدم HTTP بينما يتبع الويب مخطط صفحته.
 
 لم يُنشر الموقع إلى IIS بعد: IIS يعمل محلياً، لكن URL Rewrite وARR غير موجودين، والجلسة الحالية لا تملك صلاحية مسؤول لنسخ الملفات أو إعداد IIS. لم يُبنَ APK محلياً لعدم وجود JDK 17 وAndroid SDK؛ ولم يبدأ البناء السحابي لعدم وجود مستودع GitHub. بعد إعداد مكونات IIS بصلاحية مسؤول، رفع المشروع إلى مستودع خاص توافق عليه، وتشغيل الـ workflow، يمكن إكمال النشر والاختبار. إصدار Google Play يتطلب أيضاً ترقية API 36 المذكورة أعلاه.

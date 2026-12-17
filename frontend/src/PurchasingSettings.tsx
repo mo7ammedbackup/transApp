@@ -49,7 +49,7 @@ export default function PurchasingSettings({ isArabic, preferences, onSave, onBa
     setSaved(false);
   }
 
-  function select(label: string, value: string, key: keyof Omit<PurchasingPreferences, 'mergeDuplicateItems'>, options: Lookup[]) {
+  function select(label: string, value: string, key: keyof Omit<PurchasingPreferences, 'mergeDuplicateItems' | 'pauseAtQuantityAndPrice'>, options: Lookup[]) {
     return <label>{label}<select value={value} onChange={event => update(key, event.target.value)}>
       <option value="">{t('دون قيمة افتراضية', 'No default')}</option>
       {options.map(option => <option key={String(option.code)} value={String(option.code)}>{option.code} · {option.name}</option>)}
@@ -85,6 +85,10 @@ export default function PurchasingSettings({ isArabic, preferences, onSave, onBa
         <label className="settings-toggle">
           <input type="checkbox" checked={values.mergeDuplicateItems} onChange={event => update('mergeDuplicateItems', event.target.checked)} />
           <span><b>{t('تجميع كمية الصنف المكرر', 'Merge repeated item quantities')}</b><small>{t('عند تفعيل الخيار، يؤدي تكرار الصنف والوحدة والمخزن إلى زيادة كمية السطر الموجود بدل إنشاء سطر جديد. لا يتم دمج الأصناف التي تتطلب تاريخ انتهاء.', 'When enabled, adding the same item, unit and warehouse increases the existing line quantity. Items requiring expiry dates are kept on separate lines.')}</small></span>
+        </label>
+        <label className="settings-toggle">
+          <input type="checkbox" checked={values.pauseAtQuantityAndPrice} onChange={event => update('pauseAtQuantityAndPrice', event.target.checked)} />
+          <span><b>{t('التوقف عند الكمية والسعر', 'Pause at quantity and price')}</b><small>{t('بعد قراءة الباركود، ينتقل التركيز إلى الكمية والسعر. وبعد تعديلهما والانتظار بضع ثوانٍ يعود إلى حقل قراءة الباركود أو يعيد فتح الكاميرا.', 'After a barcode scan, focus moves to quantity and price. A few seconds after editing, focus returns to barcode entry or the camera reopens.')}</small></span>
         </label>
         <div className="settings-grid">
           {select(t('المخزن الافتراضي', 'Default warehouse'), values.defaultWarehouse, 'defaultWarehouse', warehouses)}

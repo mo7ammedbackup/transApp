@@ -96,3 +96,24 @@
 - Added a production frontend API URL example, required an allowed-origin list when `NODE_ENV=production`, and explicitly bound the API to IPv4 network interfaces.
 - Wrote `DEPLOYMENT_GUIDE_AR.md` with Windows/IIS and Task Scheduler setup, Oracle/API host and port configuration, Android SDK/JDK prerequisites, build/install steps, security boundaries and troubleshooting.
 - The Android platform was generated and synchronized with the web build. A signed/installable APK was not produced because this machine has only JDK 8 and no Android SDK or Android Studio; no customer web server/domain was available for a live deployment.
+
+## 2026-12-17 Android HTTP and camera readiness
+
+- Removed the protocol selector and stopped persisting a protocol value. Android builds now always request the saved server host/port/API path over HTTP; web builds follow the page scheme so HTTPS-hosted web deployments do not regress.
+- When no connection settings exist, the app now opens settings automatically even if a prior login session remains saved.
+- Centralized API URL composition so an API path already containing the configured service prefix does not duplicate it. Connection settings continue to persist through Capacitor Preferences and browser storage, including migration of prior saved values.
+- Added request URL, HTTP status, and browser error details to health/API failures. Health diagnostics distinguish server responses and timeouts and surface possible CORS/WebView/Mixed Content causes where browser restrictions hide the underlying failure.
+- Confirmed `AndroidManifest.xml` already contains CAMERA, INTERNET and cleartext permission settings; Capacitor Android's WebChromeClient already requests runtime camera permission. Enabled Capacitor's `android.allowMixedContent` because its default is false and the Android app origin is secure while the requested API is HTTP. No HTTPS certificate checks were disabled.
+- `backend/.env.example` already permits the Capacitor origin `https://localhost`; no backend/CORS, Oracle or database behavior was changed.
+- Kept the existing `@zxing/browser` in-app camera preview and barcode-to-form callback; improved the denied-permission message and documented reopening Android settings to grant access.
+- After the phone test reported slow barcode recognition, reduced ZXing's failed-scan retry interval from its 500ms default to 200ms (success interval 350ms) without lowering camera resolution.
+- Updated the deployment and project guides for runtime address changes, Android HTTP security limits, CORS origin and physical-device verification requirements.
+- Built and installed the initial debug APK at `frontend/android/app/build/outputs/apk/debug/app-debug.apk`. The user reports that `/health` succeeds on the phone and the camera opens, but barcode recognition is slow. A faster-scan APK was rebuilt; the replacement phone is not visible to ADB, so the optimized version could not be installed. Login/data/save and permission denial/regrant remain unverified; no Oracle writes were performed.
+
+## 2026-12-17 barcode workflow and sidebar
+
+- Constrained the camera dialog and status area to the viewport so long success/error messages cannot push the close control off-screen. Barcode lookup failures remain visible in the scanner and do not close or crash the application.
+- Added distinct success and descending double-error tones shared by camera and keyboard-wedge barcode reads; audio is primed from the user gesture and remains optional when Web Audio is unavailable.
+- Added the device-local «التوقف عند الكمية والسعر» preference. Successful scans focus quantity (or required expiry first); after quantity/price edits settle for three seconds, keyboard-wedge scans return to barcode input and camera scans reopen the camera.
+- Removed document-type tabs and the page-level create button. The sidebar still switches request/order registers and now offers a permission-filtered create menu for the selected document type.
+- Updated the README and Arabic project guide. No backend, Oracle, or saved business data was changed.

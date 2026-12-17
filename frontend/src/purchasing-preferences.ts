@@ -1,5 +1,6 @@
 export type PurchasingPreferences = {
   mergeDuplicateItems: boolean;
+  pauseAtQuantityAndPrice: boolean;
   defaultWarehouse: string;
   defaultCurrency: string;
   defaultCostCenter: string;
@@ -12,6 +13,7 @@ const STORAGE_KEY = 'erp-purchasing-preferences';
 
 export const emptyPurchasingPreferences: PurchasingPreferences = {
   mergeDuplicateItems: false,
+  pauseAtQuantityAndPrice: false,
   defaultWarehouse: '',
   defaultCurrency: '',
   defaultCostCenter: '',
@@ -27,6 +29,7 @@ export function loadPurchasingPreferences(): PurchasingPreferences {
       ...emptyPurchasingPreferences,
       ...stored,
       mergeDuplicateItems: stored?.mergeDuplicateItems === true,
+      pauseAtQuantityAndPrice: stored?.pauseAtQuantityAndPrice === true,
       defaultWarehouse: typeof stored?.defaultWarehouse === 'string' ? stored.defaultWarehouse : '',
       defaultCurrency: typeof stored?.defaultCurrency === 'string' ? stored.defaultCurrency : '',
       defaultCostCenter: typeof stored?.defaultCostCenter === 'string' ? stored.defaultCostCenter : '',

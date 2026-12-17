@@ -3,6 +3,7 @@ import { BrowserMultiFormatReader } from '@zxing/browser';
 import { Camera, X } from 'lucide-react';
 
 type ScanResult = { name: string; requiresExpiry: boolean };
+type StatusKind = 'info' | 'success' | 'error';
 type Props = {
   isArabic: boolean;
   onClose: () => void;
@@ -17,19 +18,25 @@ export default function BarcodeScannerModal({ isArabic, onClose, onDetected }: P
   const lastScanned = useRef(new Map<string, number>());
   const processing = useRef(new Set<string>());
   const [status, setStatus] = useState('');
+  const [statusKind, setStatusKind] = useState<StatusKind>('info');
   const [flash, setFlash] = useState(false);
   const t = (ar: string, en: string) => isArabic ? ar : en;
 
   useEffect(() => {
     let active = true;
-    const reader = new BrowserMultiFormatReader();
+    const reader = new BrowserMultiFormatReader(undefined, {
+      delayBetweenScanAttempts: 200,
+      delayBetweenScanSuccess: 350,
+    });
     const video = videoRef.current;
     if (!video) return;
     if (!navigator.mediaDevices?.getUserMedia) {
+      setStatusKind('error');
       setStatus(t('الكاميرا غير متاحة في هذا المتصفح أو عنوان الموقع غير آمن', 'Camera access is unavailable in this browser or the page is not secure'));
       return;
     }
     if (!window.isSecureContext) {
+      setStatusKind('error');
       setStatus(t('تشغيل الكاميرا يتطلب HTTPS أو localhost', 'Camera access requires HTTPS or localhost'));
       return;
     }
@@ -47,23 +54,15 @@ export default function BarcodeScannerModal({ isArabic, onClose, onDetected }: P
         lastScanned.current.set(code, Date.now());
         setFlash(true);
         window.setTimeout(() => setFlash(false), 350);
+        setStatusKind('success');
         setStatus(scanned.requiresExpiry
           ? t(`تمت إضافة ${scanned.name}. أدخل تاريخ الانتهاء في النموذج.`, `${scanned.name} added. Enter its expiry date in the form.`)
           : t(`تمت إضافة ${scanned.name}`, `${scanned.name} added`));
-        try {
-          const audio = new AudioContext();
-          const oscillator = audio.createOscillator();
-          const gain = audio.createGain();
-          oscillator.frequency.value = 880;
-          gain.gain.setValueAtTime(0.06, audio.currentTime);
-          gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.09);
-          oscillator.connect(gain).connect(audio.destination);
-          oscillator.start();
-          oscillator.stop(audio.currentTime + 0.09);
-          void audio.close();
-        } catch { /* Audio feedback is optional when the browser blocks audio. */ }
       } catch (error) {
-        if (active) setStatus(error instanceof Error ? error.message : t('تعذر العثور على الصنف', 'Item lookup failed'));
+        if (active) {
+          setStatusKind('error');
+          setStatus(error instanceof Error ? error.message : t('تعذر العثور على الصنف', 'Item lookup failed'));
+        }
       } finally {
         processing.current.delete(code);
       }
@@ -96,9 +95,10 @@ export default function BarcodeScannerModal({ isArabic, onClose, onDetected }: P
         controlsRef.current = null;
         stream?.getTracks().forEach(track => track.stop());
         if (!active) return;
+        setStatusKind('error');
         const name = error instanceof DOMException ? error.name : '';
         if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-          setStatus(t('تم رفض إذن الكاميرا؛ اسمح للمتصفح باستخدام الكاميرا ثم أعد المحاولة', 'Camera permission was denied. Allow camera access in the browser and try again.'));
+          setStatus(t('لم يُمنح إذن الكاميرا؛ اسمح للتطبيق باستخدامها من نافذة الإذن أو إعدادات Android ثم أعد المحاولة', 'Camera permission was denied. Allow camera access in the system prompt or Android settings, then try again.'));
         } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
           setStatus(t('لا توجد كاميرا متاحة على هذا الجهاز', 'No camera is available on this device'));
         } else if (name === 'NotReadableError' || name === 'TrackStartError') {
@@ -130,7 +130,7 @@ export default function BarcodeScannerModal({ isArabic, onClose, onDetected }: P
           <div className="scanner-guide" aria-hidden="true"><i /></div>
           <Camera className="scanner-camera-icon" size={17} />
         </div>
-        <div className="scanner-status" role="status">{status || t('بانتظار قراءة الباركود', 'Waiting for barcode')}</div>
+        <div className={`scanner-status scanner-status-${statusKind}`} role={statusKind === 'error' ? 'alert' : 'status'}>{status || t('بانتظار قراءة الباركود', 'Waiting for barcode')}</div>
       </section>
     </div>
   );

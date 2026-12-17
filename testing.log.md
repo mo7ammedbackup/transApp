@@ -95,3 +95,23 @@
 - APK/Gradle compilation was not attempted because only JDK 8 is installed and Android Studio/SDK are absent. Actual IIS deployment also needs the customer's server, DNS and TLS certificate.
 - `npm audit` reports three advisories: `fast-xml-parser` (moderate), `tar` via `@capacitor/cli` (high), and `zod` (high). `npm audit fix` did not resolve them without breaking major-version upgrades; no forced dependency upgrade was applied.
 - `npm audit --omit=dev` confirms the two pre-existing runtime findings are `fast-xml-parser` and `zod`; resolve them with a separate compatibility-tested dependency migration before exposing the service publicly.
+
+## 2026-12-17 Android HTTP and camera integration
+
+- `npm run build --workspace frontend`: passed TypeScript and Vite production build.
+- `npm test --workspace backend`: passed 12/12.
+- `npm run android:apk:debug --workspace frontend`: passed frontend build, Capacitor Android sync and Gradle `assembleDebug` for the HTTP/settings build and again after reducing the ZXing attempt delay to 200ms.
+- Inspected the generated APK with Android `aapt`: application ID `com.transapp.erp`, target SDK 35, `android.permission.CAMERA`, `android.permission.INTERNET`, and `android:usesCleartextTraffic=true` are present. Synced Capacitor config has `android.allowMixedContent=true`.
+- Confirmed Capacitor 7's installed `BridgeWebChromeClient` requests Android CAMERA permission for WebView video capture; existing scanner continues to use `getUserMedia` and ZXing in-app.
+- `adb install -r` succeeded on the user's USB-connected Android phone. The Android emulator binary is installed, but `emulator -list-avds` returned no configured AVD; no BlueStacks instance is running.
+- The user reports that `/health` succeeded from the installed Android app and that the camera opened, with slow recognition. The Windows host's separate request to the same IP returned connection refused; these results differ by network environment.
+- Reduced the ZXing retry interval to address the reported recognition delay and rebuilt the APK. The user authorized an update install, but ADB returned no connected devices on repeated checks for the replacement phone, so the optimized version has not yet been installed or retested.
+- Authenticated API/CORS behavior, login, API data loading, actual barcode-to-field value, permission denial/regrant and an Oracle-backed save were not verified. No backend configuration or Oracle data was changed and no Oracle write was performed.
+- No APK runtime tests or Oracle writes are claimed as successful.
+
+## 2026-12-17 barcode workflow and sidebar
+
+- `npm test --workspace backend`: passed, 12/12.
+- `npm run build --workspace frontend`: passed TypeScript checking and Vite production build.
+- `npm run android:apk:debug --workspace frontend`: passed web build, Capacitor Android sync and Gradle `assembleDebug`; APK: `frontend/android/app/build/outputs/apk/debug/app-debug.apk`.
+- Barcode camera behavior, audio output, quantity/price focus timing, and sidebar menu interactions were not exercised on a physical Android device. No Oracle writes or runtime API changes were made.

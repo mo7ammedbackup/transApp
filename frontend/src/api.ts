@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
 
 export type Envelope<T> = {
@@ -14,7 +15,6 @@ export type Envelope<T> = {
 };
 
 export type ConnectionSettings = {
-  protocol: 'http' | 'https';
   serverAddress: string;
   port: string;
   serviceName: string;
@@ -22,7 +22,6 @@ export type ConnectionSettings = {
 
 const SETTINGS_KEY = 'erp-connection-settings';
 export const EMPTY_CONNECTION_SETTINGS: ConnectionSettings = {
-  protocol: 'https',
   serverAddress: '',
   port: '',
   serviceName: '/api/v1',
@@ -31,26 +30,32 @@ export const EMPTY_CONNECTION_SETTINGS: ConnectionSettings = {
 let connectionSettings = { ...EMPTY_CONNECTION_SETTINGS };
 
 export async function initializeConnectionSettings() {
+  let storedValue: string | null = null;
   try {
     const { value } = await Preferences.get({ key: SETTINGS_KEY });
-    if (value) {
-      const stored = JSON.parse(value) as Partial<ConnectionSettings>;
-      connectionSettings = normalizeSettings({ ...EMPTY_CONNECTION_SETTINGS, ...stored });
-      return;
-    }
-  } catch {
-    // Fall back to legacy browser storage for existing installations.
+    storedValue = value;
+  } catch (error) {
+    console.warn('Could not load connection settings from Capacitor Preferences; trying browser storage.', error);
   }
 
-  try {
-    const legacy = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null') as Partial<ConnectionSettings> | null;
-    if (legacy) {
-      connectionSettings = normalizeSettings({ ...EMPTY_CONNECTION_SETTINGS, ...legacy });
-      await setConnectionSettings(connectionSettings);
+  if (!storedValue) {
+    try {
+      storedValue = localStorage.getItem(SETTINGS_KEY);
+    } catch (error) {
+      console.error('Could not load connection settings from browser storage.', error);
     }
-  } catch {
-    connectionSettings = { ...EMPTY_CONNECTION_SETTINGS };
   }
+
+  if (storedValue) {
+    try {
+      const stored = JSON.parse(storedValue) as Partial<ConnectionSettings>;
+      connectionSettings = normalizeSettings({ ...EMPTY_CONNECTION_SETTINGS, ...stored });
+      return;
+    } catch (error) {
+      console.error('Saved connection settings are invalid; using empty settings.', error);
+    }
+  }
+  connectionSettings = { ...EMPTY_CONNECTION_SETTINGS };
 }
 
 export function getConnectionSettings() {
@@ -62,11 +67,11 @@ export function isConnectionConfigured() {
 }
 
 function normalizeSettings(settings: ConnectionSettings): ConnectionSettings {
+  const serviceName = settings.serviceName.trim().replace(/^\/+|\/+$/g, '');
   return {
-    ...settings,
     serverAddress: settings.serverAddress.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, ''),
     port: settings.port.trim(),
-    serviceName: settings.serviceName.trim().replace(/^\/*/, '/').replace(/\/+$/, ''),
+    serviceName: `/${serviceName}`,
   };
 }
 
@@ -76,15 +81,22 @@ export async function setConnectionSettings(settings: ConnectionSettings) {
   await Preferences.set({ key: SETTINGS_KEY, value: JSON.stringify(connectionSettings) });
 }
 
-function getApiUrl() {
-  const { protocol, serverAddress, port, serviceName } = connectionSettings;
-  return `${protocol}://${serverAddress}${port ? `:${port}` : ''}${serviceName}`;
+function getServerOrigin(settings = connectionSettings) {
+  const protocol = Capacitor.getPlatform() === 'android' || window.location.protocol !== 'https:' ? 'http' : 'https';
+  return `${protocol}://${settings.serverAddress}${settings.port ? `:${settings.port}` : ''}`;
+}
+
+function getApiUrl(path: string) {
+  const serviceName = connectionSettings.serviceName;
+  let endpoint = path.startsWith('/') ? path : `/${path}`;
+  while (serviceName !== '/' && (endpoint === serviceName || endpoint.startsWith(`${serviceName}/`))) {
+    endpoint = endpoint.slice(serviceName.length) || '/';
+  }
+  return `${getServerOrigin()}${serviceName === '/' ? '' : serviceName}${endpoint === '/' ? '' : endpoint}`;
 }
 
 export type HealthCheckResult =
-  | { kind: 'success'; message: string }
-  | { kind: 'connection'; message: string }
-  | { kind: 'service'; message: string };
+  | { kind: 'success' | 'connection' | 'service' | 'policy'; message: string; url?: string };
 
 export async function checkServerHealth(settings: ConnectionSettings, timeoutMs = 8000): Promise<HealthCheckResult> {
   const normalized = normalizeSettings(settings);
@@ -92,29 +104,42 @@ export async function checkServerHealth(settings: ConnectionSettings, timeoutMs 
     return { kind: 'connection', message: 'أدخل عنوان الخادم قبل فحص الاتصال' };
   }
 
-  const healthUrl = `${normalized.protocol}://${normalized.serverAddress}${normalized.port ? `:${normalized.port}` : ''}/health`;
+  const healthUrl = `${getServerOrigin(normalized)}/health`;
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const response = await fetch(healthUrl, { method: 'GET', signal: controller.signal, cache: 'no-store' });
     if (!response.ok) {
-      return { kind: 'service', message: `وصل الخادم، لكن فشل فحص الخدمة (HTTP ${response.status})` };
+      console.error('Health endpoint returned an HTTP error:', { url: healthUrl, status: response.status });
+      return { kind: 'service', url: healthUrl, message: `وصل الخادم، لكن فشل فحص الخدمة (HTTP ${response.status}) · ${healthUrl}` };
     }
 
     let body: unknown;
     try { body = await response.json(); }
-    catch { return { kind: 'service', message: 'وصل الخادم، لكن استجابة /health غير صحيحة' }; }
+    catch (error) {
+      console.error('Health endpoint returned invalid JSON:', { url: healthUrl, status: response.status, error });
+      return { kind: 'service', url: healthUrl, message: `وصل الخادم، لكن استجابة /health غير صحيحة (HTTP ${response.status}) · ${healthUrl}` };
+    }
 
     if (!body || typeof body !== 'object' || (body as { status?: unknown }).status !== 'ok') {
-      return { kind: 'service', message: 'وصل الخادم، لكن استجابة /health لا تؤكد جاهزية الخدمة' };
+      console.error('Health endpoint returned an unexpected response:', { url: healthUrl, status: response.status, body });
+      return { kind: 'service', url: healthUrl, message: `وصل الخادم، لكن استجابة /health لا تؤكد جاهزية الخدمة · ${healthUrl}` };
     }
-    return { kind: 'success', message: 'نجح الاتصال واستجابة خدمة الويب سليمة' };
+    return { kind: 'success', url: healthUrl, message: `نجح الاتصال واستجابة خدمة الويب سليمة · ${healthUrl}` };
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {
-      return { kind: 'connection', message: 'تعذر الوصول إلى الخادم أو انتهت مهلة الاتصال' };
+      console.error('Health request timed out:', { url: healthUrl, error });
+      return { kind: 'connection', url: healthUrl, message: `انتهت مهلة الاتصال بالخادم · ${healthUrl}` };
     }
-    return { kind: 'connection', message: 'تعذر الوصول إلى الخادم أو رفض الاتصال' };
+    console.error('Health request failed:', { url: healthUrl, error });
+    const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+    const mixedContent = Capacitor.getPlatform() !== 'android' && window.location.protocol === 'https:';
+    const kind = mixedContent ? 'policy' : 'connection';
+    const guidance = mixedContent
+      ? 'قد يمنع المتصفح طلب HTTP من صفحة HTTPS (Mixed Content). استخدم API عبر HTTPS أو راجع Console وCORS.'
+      : 'قد يكون السبب رفض الاتصال أو الشبكة أو CORS أو سياسة WebView؛ راجع Console وCORS_ORIGIN لأصل Capacitor https://localhost.';
+    return { kind, url: healthUrl, message: `${guidance} · ${healthUrl} · ${detail}` };
   } finally {
     window.clearTimeout(timeout);
   }
@@ -131,17 +156,34 @@ export function setToken(value: string | null) {
 export async function api<T>(path: string, options: RequestInit = {}): Promise<Envelope<T> & { token?: string; session?: Record<string, unknown> }> {
   let context: Record<string, unknown> = {};
   try { context = JSON.parse(localStorage.getItem('erp-session') || '{}') as Record<string, unknown>; } catch { context = {}; }
-  const response = await fetch(`${getApiUrl()}${path.startsWith('/') ? path : `/${path}`}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(context.db_schema ? { 'X-ERP-Schema': String(context.db_schema) } : {}),
-      ...(context.lang_no ? { 'X-ERP-Language': String(context.lang_no) } : {}),
-      ...options.headers,
-    },
-  });
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.status?.message || `HTTP ${response.status}`);
+  const url = getApiUrl(path);
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(context.db_schema ? { 'X-ERP-Schema': String(context.db_schema) } : {}),
+        ...(context.lang_no ? { 'X-ERP-Language': String(context.lang_no) } : {}),
+        ...options.headers,
+      },
+    });
+  } catch (error) {
+    console.error('API request failed before receiving a response:', { url, error });
+    const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+    throw new Error(`تعذر إكمال الطلب إلى ${url}. قد يكون السبب الشبكة أو CORS أو سياسة WebView. التفاصيل: ${detail}`);
+  }
+  let body: Envelope<T> & { token?: string; session?: Record<string, unknown> };
+  try {
+    body = await response.json() as Envelope<T> & { token?: string; session?: Record<string, unknown> };
+  } catch (error) {
+    console.error('API response was not valid JSON:', { url, status: response.status, error });
+    throw new Error(`استجابة غير صالحة من ${url} (HTTP ${response.status})`);
+  }
+  if (!response.ok) {
+    console.error('API returned an HTTP error:', { url, status: response.status, body });
+    throw new Error(`${body.status?.message || `HTTP ${response.status}`} · ${url} · HTTP ${response.status}`);
+  }
   return body;
 }

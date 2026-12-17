@@ -48,7 +48,12 @@ function ConnectionSettingsPanel({ isArabic, compact = false }: { isArabic: bool
     const address = settings.serverAddress.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
     const port = Number(settings.port);
     const serviceName = settings.serviceName.trim();
-    if (!address || !Number.isInteger(port) || port < 1 || port > 65535 || !/^\/[^\s]*$/.test(serviceName)) {
+    let validAddress = false;
+    try {
+      const parsed = new URL(`http://${address}`);
+      validAddress = Boolean(parsed.hostname) && parsed.pathname === '/' && !parsed.port && !parsed.username && !parsed.password && !parsed.search && !parsed.hash;
+    } catch { /* Invalid host input is reported by the form below. */ }
+    if (!validAddress || !Number.isInteger(port) || port < 1 || port > 65535 || !/^\/[^\s?#]*$/.test(serviceName)) {
       setSaved(false);
       setError(t('تحقق من عنوان الخادم والمنفذ ومسار API الذي يبدأ بـ /', 'Check the server address, port and API path starting with /'));
       return false;
@@ -60,7 +65,6 @@ function ConnectionSettingsPanel({ isArabic, compact = false }: { isArabic: bool
 
   function normalizePanelSettings(current: ConnectionSettings): ConnectionSettings {
     return {
-      ...current,
       serverAddress: current.serverAddress.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, ''),
       port: current.port.trim(),
       serviceName: current.serviceName.trim().replace(/^\/*/, '/').replace(/\/+$/, ''),
@@ -70,21 +74,33 @@ function ConnectionSettingsPanel({ isArabic, compact = false }: { isArabic: bool
   async function save() {
     if (!validate()) return;
     const normalized = normalizePanelSettings(settings);
-    await setConnectionSettings(normalized);
-    setSettings(normalized);
-    setSaved(true);
+    try {
+      await setConnectionSettings(normalized);
+      setSettings(normalized);
+      setSaved(true);
+      setError('');
+    } catch (saveError) {
+      console.error('Could not save connection settings:', saveError);
+      setSaved(false);
+      setError(saveError instanceof Error ? saveError.message : t('تعذر حفظ إعدادات الاتصال على هذا الجهاز.', 'Could not save connection settings on this device.'));
+    }
   }
 
   async function check() {
     if (!validate()) return;
     setChecking(true);
     setHealth(null);
+    setError('');
     try {
       const normalized = normalizePanelSettings(settings);
       await setConnectionSettings(normalized);
       setSettings(normalized);
       setSaved(true);
       setHealth(await checkServerHealth(normalized));
+    } catch (checkError) {
+      console.error('Could not save settings before health check:', checkError);
+      setSaved(false);
+      setError(checkError instanceof Error ? checkError.message : t('تعذر حفظ إعدادات الاتصال قبل الفحص.', 'Could not save connection settings before checking.'));
     } finally {
       setChecking(false);
     }
@@ -92,12 +108,11 @@ function ConnectionSettingsPanel({ isArabic, compact = false }: { isArabic: bool
 
   return (
     <section className={`connection-settings ${compact ? 'connection-settings-compact' : ''}`} aria-label={t('إعدادات الاتصال', 'Connection settings')}>
-      <div className="connection-settings-heading"><strong>{t('إعدادات الاتصال', 'Connection settings')}</strong><span>{t('تُحفظ على هذا الجهاز', 'Saved on this device')}</span></div>
+      <div className="connection-settings-heading"><strong>{t('إعدادات الاتصال', 'Connection settings')}</strong><span>{t('HTTP في Android · تُحفظ على هذا الجهاز', 'HTTP on Android · saved on this device')}</span></div>
       <div className="form-two">
-        <label>{t('البروتوكول', 'Protocol')}<select value={settings.protocol} onChange={event => setSettings(current => ({ ...current, protocol: event.target.value as ConnectionSettings['protocol'] }))}><option value="https">HTTPS</option><option value="http">HTTP</option></select></label>
+        <label>{t('عنوان الخادم أو IP', 'Server address or IP')}<input required value={settings.serverAddress} onChange={event => setSettings(current => ({ ...current, serverAddress: event.target.value }))} placeholder="erp.example.com" autoComplete="url" /></label>
         <label>{t('المنفذ', 'Port')}<input type="number" min="1" max="65535" required value={settings.port} onChange={event => setSettings(current => ({ ...current, port: event.target.value }))} /></label>
       </div>
-      <label>{t('عنوان الخادم أو IP', 'Server address or IP')}<input required value={settings.serverAddress} onChange={event => setSettings(current => ({ ...current, serverAddress: event.target.value }))} placeholder="erp.example.com" autoComplete="url" /></label>
       <label>{t('مسار API الأساسي', 'API base path')}<input required value={settings.serviceName} onChange={event => setSettings(current => ({ ...current, serviceName: event.target.value }))} placeholder="/api/v1" /></label>
       <div className="connection-actions">
         <button type="button" className="secondary-button" onClick={() => void save()}>{t('حفظ إعدادات الاتصال', 'Save connection settings')}</button>
@@ -132,13 +147,14 @@ export default function App() {
   const [purchaseAccess, setPurchaseAccess] = useState<PurchaseAccess | null>(null);
   const [documentMode, setDocumentMode] = useState<'request' | 'order'>('order');
   const [preferences, setPreferences] = useState<PurchasingPreferences>(loadPurchasingPreferences);
-  const [activeScreen, setActiveScreen] = useState<'purchasing' | 'settings'>('purchasing');
+  const [activeScreen, setActiveScreen] = useState<'purchasing' | 'settings'>(() => isConnectionConfigured() ? 'purchasing' : 'settings');
   const [selected, setSelected] = useState<PurchaseDocument | null>(null);
   const [lines, setLines] = useState<PurchaseLine[]>([]);
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const isArabic = language === 1;
   const t = (ar: string, en: string) => isArabic ? ar : en;
 
@@ -230,6 +246,7 @@ export default function App() {
     setToken(null);
     setSession(null);
     setCreateOpen(false);
+    setCreateMenuOpen(false);
     setDocuments([]);
     setSummary(emptySummary);
     setPurchaseAccess(null);
@@ -321,15 +338,33 @@ export default function App() {
   const currency = documents[0]?.CUR_CODE || summary.local_currency;
   const canViewRequest = Boolean(purchaseAccess?.request.view);
   const canViewOrder = Boolean(purchaseAccess?.order.view);
+  const canAddRequest = Boolean(purchaseAccess?.request.add);
+  const canAddOrder = Boolean(purchaseAccess?.order.add);
   const canAddCurrent = Boolean(purchaseAccess?.[documentMode].add);
   const currentLabel = documentMode === 'request' ? t('طلبات الشراء', 'Purchase requests') : t('أوامر الشراء', 'Purchase orders');
+
+  function startDocumentCreation(kind: 'request' | 'order') {
+    setDocumentMode(kind);
+    setSelected(null);
+    setLines([]);
+    setActiveScreen('purchasing');
+    setCreateOpen(true);
+    setCreateMenuOpen(false);
+  }
 
   return (
     <div className="app-shell">
       <aside className="rail" aria-label={t('التنقل الرئيسي', 'Main navigation')}>
         <div className="brand-mark"><span>ن</span></div>
-        {canViewRequest && <button className={`rail-button ${documentMode === 'request' ? 'active' : ''}`} title={t('طلبات الشراء', 'Purchase requests')} onClick={() => { setDocumentMode('request'); setSelected(null); setLines([]); }}><ClipboardList size={19} /></button>}
-        {canViewOrder && <button className={`rail-button ${documentMode === 'order' ? 'active' : ''}`} title={t('أوامر الشراء', 'Purchase orders')} onClick={() => { setDocumentMode('order'); setSelected(null); setLines([]); }}><FileText size={19} /></button>}
+        {canViewRequest && <button className={`rail-button ${documentMode === 'request' ? 'active' : ''}`} title={t('طلبات الشراء', 'Purchase requests')} onClick={() => { setDocumentMode('request'); setSelected(null); setLines([]); setCreateMenuOpen(false); }}><ClipboardList size={19} /></button>}
+        {canViewOrder && <button className={`rail-button ${documentMode === 'order' ? 'active' : ''}`} title={t('أوامر الشراء', 'Purchase orders')} onClick={() => { setDocumentMode('order'); setSelected(null); setLines([]); setCreateMenuOpen(false); }}><FileText size={19} /></button>}
+        {(canAddRequest || canAddOrder) && <div className="rail-menu-anchor">
+          <button type="button" className={`rail-button ${createMenuOpen ? 'active' : ''}`} title={t('إنشاء مستند', 'Create document')} aria-label={t('إنشاء مستند', 'Create document')} aria-expanded={createMenuOpen} aria-haspopup="menu" onClick={() => setCreateMenuOpen(value => !value)}><Plus size={19} /></button>
+          {createMenuOpen && <div className="rail-document-menu" role="menu" aria-label={t('اختيار نوع المستند', 'Choose document type')}>
+            {canAddRequest && <button type="button" role="menuitem" onClick={() => startDocumentCreation('request')}><ClipboardList size={16} />{t('إنشاء طلب شراء', 'Create purchase request')}</button>}
+            {canAddOrder && <button type="button" role="menuitem" onClick={() => startDocumentCreation('order')}><FileText size={16} />{t('إنشاء أمر شراء', 'Create purchase order')}</button>}
+          </div>}
+        </div>}
         <div className="rail-spacer" />
         <button className={`rail-button ${activeScreen === 'settings' ? 'active' : ''}`} title={t('الإعدادات', 'Settings')} aria-label={t('الإعدادات', 'Settings')} onClick={() => setActiveScreen('settings')}><Settings2 size={19} /></button>
         <button className="rail-button" title={t('مساعدة', 'Help')}><CircleHelp size={19} /></button>
@@ -367,15 +402,10 @@ export default function App() {
               <p>{documentMode === 'request' ? t('استعرض طلبات الشراء وبنودها من مخطط Oracle النشط.', 'Browse purchase requests and their lines in the active Oracle schema.') : t('استعرض أوامر الشراء وبنودها من مخطط Oracle النشط.', 'Browse purchase orders and their lines in the active Oracle schema.')}</p>
             </div>
             <div className="page-heading-actions">
-              {canAddCurrent && <button className="primary-button" onClick={() => setCreateOpen(true)}><Plus size={16} />{documentMode === 'request' ? t('إنشاء طلب شراء', 'Create purchase request') : t('إنشاء أمر شراء', 'Create purchase order')}</button>}
               {(documentMode === 'request' ? canViewRequest : canViewOrder) && <button className="icon-button" title={t('تحديث القائمة', 'Refresh list')} onClick={() => void refreshDocuments()} disabled={busy}><RefreshCw size={17} /></button>}
             </div>
           </div>
 
-          <div className="document-tabs" role="tablist" aria-label={t('نوع المستند', 'Document type')}>
-            {canViewRequest && <button type="button" role="tab" aria-selected={documentMode === 'request'} className={documentMode === 'request' ? 'active' : ''} onClick={() => { setDocumentMode('request'); setSelected(null); setLines([]); }}>{t('طلبات الشراء', 'Purchase requests')}</button>}
-            {canViewOrder && <button type="button" role="tab" aria-selected={documentMode === 'order'} className={documentMode === 'order' ? 'active' : ''} onClick={() => { setDocumentMode('order'); setSelected(null); setLines([]); }}>{t('أوامر الشراء', 'Purchase orders')}</button>}
-          </div>
           {purchaseAccess && !canViewRequest && !canViewOrder && <div className="login-error" role="alert">{t('لا يملك المستخدم صلاحية عرض طلبات أو أوامر الشراء في هذا الفرع.', 'This user cannot view purchase requests or orders in this branch.')}</div>}
 
           <section className="summary-row" aria-label={t('ملخص المشتريات', 'Purchasing summary')}>
