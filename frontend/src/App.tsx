@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, getConnectionSettings, setConnectionSettings, setToken, type ConnectionSettings } from './api';
+import { api, checkServerHealth, getConnectionSettings, isConnectionConfigured, setConnectionSettings, setToken, type ConnectionSettings, type HealthCheckResult } from './api';
 import { ArrowLeft, ArrowRight, Bell, Boxes, ChevronDown, CircleHelp, ClipboardList, FileText, Globe2, LogOut, MoreHorizontal, PackageSearch, Plus, RefreshCw, Search, Settings2, ShieldCheck, Sparkles, X } from 'lucide-react';
 import PurchasingDocumentForm, { type CreatedDocument } from './PurchasingDocumentForm';
 import PurchasingSettings from './PurchasingSettings';
@@ -34,6 +34,80 @@ function readRememberedLogin(): RememberedLogin {
   } catch {
     return { username: '', branch: '', year: '', activity: '' };
   }
+}
+
+function ConnectionSettingsPanel({ isArabic, compact = false }: { isArabic: boolean; compact?: boolean }) {
+  const [settings, setSettings] = useState<ConnectionSettings>(getConnectionSettings);
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+  const [health, setHealth] = useState<HealthCheckResult | null>(null);
+  const t = (ar: string, en: string) => isArabic ? ar : en;
+
+  function validate(): boolean {
+    const address = settings.serverAddress.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+    const port = Number(settings.port);
+    const serviceName = settings.serviceName.trim();
+    if (!address || !Number.isInteger(port) || port < 1 || port > 65535 || !/^\/[^\s]*$/.test(serviceName)) {
+      setSaved(false);
+      setError(t('تحقق من عنوان الخادم والمنفذ ومسار API الذي يبدأ بـ /', 'Check the server address, port and API path starting with /'));
+      return false;
+    }
+    setError('');
+    setSettings(current => normalizePanelSettings(current));
+    return true;
+  }
+
+  function normalizePanelSettings(current: ConnectionSettings): ConnectionSettings {
+    return {
+      ...current,
+      serverAddress: current.serverAddress.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, ''),
+      port: current.port.trim(),
+      serviceName: current.serviceName.trim().replace(/^\/*/, '/').replace(/\/+$/, ''),
+    };
+  }
+
+  async function save() {
+    if (!validate()) return;
+    const normalized = normalizePanelSettings(settings);
+    await setConnectionSettings(normalized);
+    setSettings(normalized);
+    setSaved(true);
+  }
+
+  async function check() {
+    if (!validate()) return;
+    setChecking(true);
+    setHealth(null);
+    try {
+      const normalized = normalizePanelSettings(settings);
+      await setConnectionSettings(normalized);
+      setSettings(normalized);
+      setSaved(true);
+      setHealth(await checkServerHealth(normalized));
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  return (
+    <section className={`connection-settings ${compact ? 'connection-settings-compact' : ''}`} aria-label={t('إعدادات الاتصال', 'Connection settings')}>
+      <div className="connection-settings-heading"><strong>{t('إعدادات الاتصال', 'Connection settings')}</strong><span>{t('تُحفظ على هذا الجهاز', 'Saved on this device')}</span></div>
+      <div className="form-two">
+        <label>{t('البروتوكول', 'Protocol')}<select value={settings.protocol} onChange={event => setSettings(current => ({ ...current, protocol: event.target.value as ConnectionSettings['protocol'] }))}><option value="https">HTTPS</option><option value="http">HTTP</option></select></label>
+        <label>{t('المنفذ', 'Port')}<input type="number" min="1" max="65535" required value={settings.port} onChange={event => setSettings(current => ({ ...current, port: event.target.value }))} /></label>
+      </div>
+      <label>{t('عنوان الخادم أو IP', 'Server address or IP')}<input required value={settings.serverAddress} onChange={event => setSettings(current => ({ ...current, serverAddress: event.target.value }))} placeholder="erp.example.com" autoComplete="url" /></label>
+      <label>{t('مسار API الأساسي', 'API base path')}<input required value={settings.serviceName} onChange={event => setSettings(current => ({ ...current, serviceName: event.target.value }))} placeholder="/api/v1" /></label>
+      <div className="connection-actions">
+        <button type="button" className="secondary-button" onClick={() => void save()}>{t('حفظ إعدادات الاتصال', 'Save connection settings')}</button>
+        <button type="button" className="primary-button" onClick={() => void check()} disabled={checking}>{checking ? t('جارٍ الفحص...', 'Checking...') : t('فحص الاتصال', 'Check connection')}</button>
+      </div>
+      {error && <span className="login-error" role="alert">{error}</span>}
+      {saved && !health && <span className="settings-saved" role="status">{t('تم حفظ الإعدادات', 'Settings saved')}</span>}
+      {health && <span className={`health-result health-${health.kind}`} role="status">{health.message}</span>}
+    </section>
+  );
 }
 
 function normalizeDocuments(rows: Record<string, unknown>[], kind: 'request' | 'order'): PurchaseDocument[] {
@@ -274,15 +348,18 @@ export default function App() {
         </header>
 
         <div className="page-content">
-          {activeScreen === 'settings' ? <PurchasingSettings
-            isArabic={isArabic}
-            preferences={preferences}
-            onSave={next => {
-              savePurchasingPreferences(next);
-              setPreferences(next);
-            }}
-            onBack={() => setActiveScreen('purchasing')}
-          /> : <>
+          {activeScreen === 'settings' ? <div className="settings-page">
+            <ConnectionSettingsPanel isArabic={isArabic} compact />
+            <PurchasingSettings
+              isArabic={isArabic}
+              preferences={preferences}
+              onSave={next => {
+                savePurchasingPreferences(next);
+                setPreferences(next);
+              }}
+              onBack={() => setActiveScreen('purchasing')}
+            />
+          </div> : <>
           <div className="page-heading">
             <div>
               <div className="eyebrow"><span className="eyebrow-line" />{t('إدارة المشتريات', 'PURCHASING OPERATIONS')}</div>
@@ -348,43 +425,17 @@ export default function App() {
 
 function Login({ onSubmit, notice, busy }: { onSubmit: (event: FormEvent<HTMLFormElement>) => void; notice: string; busy: boolean }) {
   const [language, setLanguage] = useState<1 | 2>(1);
-  const [settings, setSettings] = useState<ConnectionSettings>(getConnectionSettings);
-  const [showSettings, setShowSettings] = useState(false);
-  const [settingsSaved, setSettingsSaved] = useState(false);
-  const [settingsError, setSettingsError] = useState('');
+  const [showSettings, setShowSettings] = useState(() => !isConnectionConfigured());
   const [remembered] = useState(readRememberedLogin);
   const [year, setYear] = useState(remembered.year);
   const [activity, setActivity] = useState(remembered.activity);
   const arabic = language === 1;
   const t = (ar: string, en: string) => arabic ? ar : en;
   useEffect(() => { document.documentElement.dir = arabic ? 'rtl' : 'ltr'; document.documentElement.lang = arabic ? 'ar' : 'en'; }, [arabic]);
-  function saveSettings() {
-    const address = settings.serverAddress.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
-    const port = Number(settings.port);
-    try {
-      const url = new URL(`${settings.protocol}://${address}:${port}`);
-      if (!address || url.pathname !== '/' || !Number.isInteger(port) || port < 1 || port > 65535 || !settings.serviceName.trim()) throw new Error();
-      setConnectionSettings(settings);
-      setSettings(getConnectionSettings());
-      setSettingsError('');
-      setSettingsSaved(true);
-    } catch {
-      setSettingsSaved(false);
-      setSettingsError(t('تحقق من عنوان الخادم والمنفذ واسم الخدمة', 'Check the server address, port and service name'));
-    }
-  }
   return <main className="login-screen"><div className="login-aside"><div className="login-brand"><div className="brand-mark"><span>ن</span></div><span>{t('نظام الأعمال', 'Business suite')}</span></div><div className="login-art"><div className="orbit orbit-a"/><div className="orbit orbit-b"/><div className="login-art-icon"><Boxes size={39} /></div><div className="art-label label-one"><FileText size={15} /> PO</div><div className="art-label label-two"><ShieldCheck size={15} /> Oracle</div><div className="art-caption"><span>01 / ERP PLATFORM</span><b>{arabic ? <>مشتريات أوضح.<br />قرارات أدق.</> : <>Clearer buying.<br />Better decisions.</>}</b></div></div><div className="login-aside-foot"><span>ERP PLATFORM</span><span>{t('إدارة أوامر الشراء', 'Purchase order management')}</span></div></div>
     <div className="login-main"><div className="login-top"><span className="secure-label"><ShieldCheck size={15} />{t('دخول مستخدم النظام', 'System user access')}</span><div className="login-top-actions"><button type="button" className="icon-button" title={t('إعدادات الاتصال', 'Connection settings')} aria-label={t('إعدادات الاتصال', 'Connection settings')} aria-expanded={showSettings} onClick={() => setShowSettings(value => !value)}><Settings2 size={17} /></button><button type="button" className="lang-button" onClick={() => setLanguage(arabic ? 2 : 1)}><Globe2 size={15} />{arabic ? 'EN' : 'عربي'}</button></div></div>
       <div className="login-form-wrap"><span className="eyebrow"><span className="eyebrow-line" /> {t('المشتريات', 'PURCHASING')}</span><h1>{t('تسجيل الدخول', 'Sign in')}</h1><p className="login-subtitle">{t('أدخل بيانات حسابك والسياق المطلوب للوصول إلى أوامر الشراء.', 'Enter your account and context to access purchase orders.')}</p>
-        {showSettings && <section className="connection-settings" aria-label={t('إعدادات الاتصال', 'Connection settings')}>
-          <div className="connection-settings-heading"><strong>{t('إعدادات الاتصال', 'Connection settings')}</strong><span>{t('تُحفظ على هذا الجهاز', 'Saved on this device')}</span></div>
-          <div className="form-two"><label>{t('البروتوكول', 'Protocol')}<select value={settings.protocol} onChange={event => setSettings(current => ({ ...current, protocol: event.target.value as ConnectionSettings['protocol'] }))}><option value="https">HTTPS</option><option value="http">HTTP</option></select></label><label>{t('المنفذ', 'Port')}<input type="number" min="1" max="65535" required value={settings.port} onChange={event => setSettings(current => ({ ...current, port: event.target.value }))} /></label></div>
-          <label>{t('عنوان الخادم', 'Server address')}<input required value={settings.serverAddress} onChange={event => setSettings(current => ({ ...current, serverAddress: event.target.value }))} placeholder="erp.example.com" autoComplete="url" /></label>
-          <label>{t('اسم خدمة الويب / المسار', 'Web service name / path')}<input required value={settings.serviceName} onChange={event => setSettings(current => ({ ...current, serviceName: event.target.value }))} placeholder="/api/v1" /></label>
-          <button type="button" className="secondary-button connection-save" onClick={saveSettings}>{t('حفظ إعدادات الاتصال', 'Save connection settings')}</button>
-          {settingsError && <span className="login-error" role="alert">{settingsError}</span>}
-          {settingsSaved && <span className="settings-saved" role="status">{t('تم حفظ الإعدادات', 'Settings saved')}</span>}
-        </section>}
+        {showSettings && <ConnectionSettingsPanel isArabic={arabic} />}
         <form className="login-form" onSubmit={onSubmit}>
           <label>{t('السنة المالية', 'Fiscal year')}<input name="year" type="number" value={year} onChange={event => setYear(event.target.value)} min="2000" max="2100" required /></label>
           <label>{t('نشاط تسجيل الدخول', 'Login activity')}<input name="activity" type="number" value={activity} onChange={event => setActivity(event.target.value)} min="1" required /></label>

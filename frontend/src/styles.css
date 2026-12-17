@@ -257,6 +257,13 @@ tbody tr:hover, tbody tr.selected-row { background: #f5faf6; }
 .connection-settings input, .connection-settings select { width: 100%; height: 37px; padding: 0 10px; border: 1px solid #dfe6e0; border-radius: 6px; color: #31443a; background: #fff; font-size: 12px; }
 .connection-save { justify-content: center; }
 .form-two { display: grid; grid-template-columns: 1fr 1fr; gap: 11px; }
+.connection-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.connection-settings-compact { margin: 0; box-shadow: var(--shadow); }
+.connection-settings-compact .form-two { max-width: 520px; }
+.health-result { padding: 9px 10px; border-radius: 5px; font-size: 11px; }
+.health-success { color: #28734d; background: #edf7ef; }
+.health-connection { color: #9e4240; background: #fbefed; }
+.health-service { color: #8a6228; background: #fbf4e7; }
 .login-submit { width: 100%; height: 43px; margin-top: 4px; }
 .login-error { padding: 9px 10px; border-radius: 5px; color: #9e4240; background: #fbefed; font-size: 11px; }
 .demo-hint { margin-top: 16px; display: flex; align-items: center; gap: 7px; color: #829087; font-size: 10px; }
