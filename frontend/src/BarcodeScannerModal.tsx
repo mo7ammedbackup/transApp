@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { BrowserMultiFormatReader } from '@zxing/browser';
 import { Camera, X } from 'lucide-react';
 
 type ScanResult = { name: string; requiresExpiry: boolean };
 type StatusKind = 'info' | 'success' | 'error';
 type Props = {
+  paused: boolean;
+  children?: ReactNode;
   pauseSeconds: number;
   autoResume: boolean;
   isArabic: boolean;
@@ -12,7 +14,7 @@ type Props = {
   onDetected: (code: string) => Promise<ScanResult>;
 };
 
-export default function BarcodeScannerModal({ pauseSeconds, autoResume, isArabic, onClose, onDetected }: Props) {
+export default function BarcodeScannerModal({ paused, children, pauseSeconds, autoResume, isArabic, onClose, onDetected }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const controlsRef = useRef<{ stop: () => void } | null>(null);
   const onDetectedRef = useRef(onDetected);
@@ -25,6 +27,13 @@ export default function BarcodeScannerModal({ pauseSeconds, autoResume, isArabic
   const pausedUntil = useRef(0);
   const [waitingResume, setWaitingResume] = useState(false);
   const t = (ar: string, en: string) => isArabic ? ar : en;
+  const pausedRef = useRef(paused);
+
+  // Editing the pending item suspends reading; the pause restarts when editing ends.
+  useEffect(() => {
+    if (pausedRef.current && !paused && autoResume) pausedUntil.current = Date.now() + pauseSeconds * 1000;
+    pausedRef.current = paused;
+  }, [paused, autoResume, pauseSeconds]);
 
   useEffect(() => {
     let active = true;
@@ -50,7 +59,7 @@ export default function BarcodeScannerModal({ pauseSeconds, autoResume, isArabic
       if (!active || !result) return;
       const code = result.getText().trim();
       const now = Date.now();
-      if (!code || now < pausedUntil.current || processing.current.size || processing.current.has(code) || now - (lastScanned.current.get(code) || 0) < 1500) return;
+      if (!code || pausedRef.current || now < pausedUntil.current || processing.current.size || processing.current.has(code) || now - (lastScanned.current.get(code) || 0) < 1500) return;
       processing.current.add(code);
       try {
         const scanned = await onDetectedRef.current(code);
@@ -62,8 +71,8 @@ export default function BarcodeScannerModal({ pauseSeconds, autoResume, isArabic
         window.setTimeout(() => setFlash(false), 350);
         setStatusKind('success');
         setStatus(scanned.requiresExpiry
-          ? t(`تمت إضافة ${scanned.name}. أدخل تاريخ الانتهاء في النموذج.`, `${scanned.name} added. Enter its expiry date in the form.`)
-          : t(`تمت إضافة ${scanned.name}`, `${scanned.name} added`));
+          ? t(`تمت قراءة ${scanned.name}. أدخل تاريخ الانتهاء.`, `${scanned.name} scanned. Enter its expiry date.`)
+          : t(`تمت قراءة ${scanned.name}`, `${scanned.name} scanned`));
       } catch (error) {
         if (active) {
           setStatusKind('error');
@@ -138,6 +147,7 @@ export default function BarcodeScannerModal({ pauseSeconds, autoResume, isArabic
         </div>
         <div className={`scanner-status scanner-status-${statusKind}`} role={statusKind === 'error' ? 'alert' : 'status'}>{status || t('بانتظار قراءة الباركود', 'Waiting for barcode')}</div>
         {waitingResume && <button type="button" className="primary-button" onClick={() => { pausedUntil.current = 0; setWaitingResume(false); }}>{t('استئناف القراءة', 'Resume scanning')}</button>}
+        {children}
       </section>
     </div>
   );

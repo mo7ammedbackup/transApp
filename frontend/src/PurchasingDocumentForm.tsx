@@ -6,6 +6,8 @@ import type { PurchasingPreferences } from './purchasing-preferences';
 
 const BarcodeScannerModal = lazy(() => import('./BarcodeScannerModal'));
 
+import ScanItemCard, { type ScanDraft } from './ScanItemCard';
+
 type Lookup = { code: string | number; name: string };
 type UnitLookup = {
   unit_code: string;
@@ -41,6 +43,7 @@ type PurchaseLineInput = {
 };
 type ActivitySession = { db_schema: string; comp_no: number | string; brn_no: string; year: number; activity_no: string; lang_no: number; usr_no: string };
 type BarcodeSource = 'camera' | 'keyboard';
+type PendingScan = { item: ItemLookup; barcode: string; draft: ScanDraft; editing: boolean };
 export type CreatedDocument = {
   kind: 'request' | 'order';
   doc_no: number;
@@ -118,6 +121,9 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
   const [quickOpen, setQuickOpen] = useState(false);
   const [flashLineId, setFlashLineId] = useState<number | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [pending, setPendingState] = useState<PendingScan | null>(null);
+  const pendingRef = useRef<PendingScan | null>(null);
+  const [closingScanner, setClosingScanner] = useState(false);
   const [documentType, setDocumentType] = useState('');
   const [taxType, setTaxType] = useState('');
   const [currency, setCurrency] = useState('');
@@ -426,18 +432,96 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
     else setExpiryFocusId(null);
   }
 
+  function setPending(next: PendingScan | null) {
+    pendingRef.current = next;
+    setPendingState(next);
+  }
+
+  function isValidScan(scan: PendingScan) {
+    return Boolean(scan.draft.unit) && Number(scan.draft.quantity) > 0 && scan.draft.unitPrice !== '' && Number(scan.draft.unitPrice) >= 0;
+  }
+
+  // Moves the pending item into the document lines. Nothing is written to Oracle here.
+  function commitScan(scan: PendingScan) {
+    const newId = Date.now();
+    const draft = scan.draft;
+    const itemCode = String(scan.item.code);
+    setLines(current => {
+      // A different price stays on its own line so that the edit is not lost.
+      const existing = preferences.mergeDuplicateItems && !scan.item.requiresExpiry && current.find(line => line.itemCode === itemCode
+        && line.unit === draft.unit && line.warehouseCode === draft.warehouseCode && Number(line.unitPrice) === Number(draft.unitPrice)
+        && line.costCenterCode === draft.costCenterCode && line.projectNo === draft.projectNo);
+      if (!existing) return [...current, { ...draft, id: newId, itemCode }];
+      return current.map(line => line.id === existing.id ? {
+        ...line,
+        quantity: String(Number(line.quantity || 0) + Number(draft.quantity)),
+        discountAmount: String(Number(line.discountAmount || 0) + Number(draft.discountAmount || 0)),
+      } : line);
+    });
+    flashLine(newId);
+  }
+
+  function holdScan(item: ItemLookup, barcode: string) {
+    const unit = item.barcode_unit || item.default_pur_unit || item.main_unit || item.unit;
+    const warehouseCode = warehouseForNewLine();
+    const previous = pendingRef.current;
+    if (previous?.editing) throw new Error(t('أكمل تعديل الصنف الحالي ثم اعتمده', 'Finish editing the current item and add it first'));
+    if (previous && preferences.mergeDuplicateItems && !item.requiresExpiry && String(previous.item.code) === String(item.code)
+      && previous.draft.unit === unit) {
+      setPending({ ...previous, draft: { ...previous.draft, quantity: String(Number(previous.draft.quantity || 0) + 1) } });
+      return;
+    }
+    if (previous) {
+      if (!isValidScan(previous)) throw new Error(t('أكمل الكمية والسعر للصنف الحالي', 'Complete the quantity and price of the current item'));
+      commitScan(previous);
+    }
+    setPending({ item, barcode, editing: false, draft: {
+      unit, quantity: '1', unitPrice: String(priceFor(item, unit)), discountAmount: '0', warehouseCode, expireDate: '', ...defaultLineDimensions(),
+    } });
+  }
+
+  function editScan(patch: Partial<ScanDraft>) {
+    const scan = pendingRef.current;
+    if (!scan) return;
+    const price = patch.unit ? { unitPrice: String(priceFor(scan.item, patch.unit)) } : {};
+    setPending({ ...scan, editing: true, draft: { ...scan.draft, ...patch, ...price } });
+  }
+
+  function closeScanner() {
+    setPending(null);
+    setClosingScanner(false);
+    setScannerOpen(false);
+  }
+
+  function confirmScan() {
+    const scan = pendingRef.current;
+    if (!scan) return;
+    if (!isValidScan(scan)) { window.alert(t('أكمل الوحدة والكمية والسعر', 'Complete the unit, quantity and price')); return; }
+    commitScan(scan);
+    if (closingScanner) closeScanner();
+    else setPending(null);
+  }
+
+  function discardScan() {
+    if (closingScanner) closeScanner();
+    else setPending(null);
+  }
+
   async function addBarcode(code: string, source: BarcodeSource) {
     try {
       const result = await api<ItemLookup>(`/purchasing/lookups/items/barcode/${encodeURIComponent(code)}?warehouse_code=${encodeURIComponent(activeWarehouse)}`);
       const item = result.data[0];
       if (!item) throw new Error(t('لم يتم العثور على الصنف بهذا الباركود', 'No item matches this barcode'));
       setItems(current => [...new Map([...current, item].map(option => [String(option.code), option])).values()]);
-      const lineId = addItem(item, !preferences.pauseAtQuantityAndPrice);
-      if (preferences.pauseAtQuantityAndPrice) {
+      if (source === 'camera') {
+        holdScan(item, code);
+      } else if (preferences.pauseAtQuantityAndPrice) {
+        const lineId = addItem(item, false);
         clearFocusReturnTimer();
         pendingScanFocus.current = { lineId };
         postEditScan.current = { lineId, source };
-        if (source === 'camera') setScannerOpen(false);
+      } else {
+        addItem(item);
       }
       playBarcodeFeedback(true);
       return { name: item.name, requiresExpiry: item.requiresExpiry };
@@ -616,7 +700,12 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
           </form>
         )}
       </section>
-      {scannerOpen && <Suspense fallback={<div className="modal-backdrop scanner-backdrop"><div className="scanner-loading">{t('جارٍ تحميل قارئ الباركود…', 'Loading barcode scanner…')}</div></div>}><BarcodeScannerModal pauseSeconds={preferences.scanPauseSeconds} autoResume={preferences.autoResumeScan} isArabic={isArabic} onClose={() => setScannerOpen(false)} onDetected={code => addBarcode(code, 'camera')} /></Suspense>}
+      {scannerOpen && <Suspense fallback={<div className="modal-backdrop scanner-backdrop"><div className="scanner-loading">{t('جارٍ تحميل قارئ الباركود…', 'Loading barcode scanner…')}</div></div>}><BarcodeScannerModal pauseSeconds={preferences.scanPauseSeconds} autoResume={preferences.autoResumeScan} isArabic={isArabic} paused={Boolean(pending?.editing) || closingScanner} onClose={() => pendingRef.current ? setClosingScanner(true) : closeScanner()} onDetected={code => addBarcode(code, 'camera')}>
+      {pending && <ScanItemCard isArabic={isArabic} name={pending.item.name} code={String(pending.item.code)} barcode={pending.barcode} draft={pending.draft} units={pending.item.units}
+        warehouses={warehouseMode === 1 ? undefined : warehouses} costCenters={costCenterLineRequired ? costCenters : undefined} projects={projectLineRequired ? projects : undefined}
+        showDiscount={!isRequest} requiresExpiry={pending.item.requiresExpiry} minExpiry={dateAfter(documentDate)} closing={closingScanner}
+        onEdit={editScan} onConfirm={confirmScan} onDiscard={discardScan} onBack={() => setClosingScanner(false)} />}
+    </BarcodeScannerModal></Suspense>}
     </div>
   );
 }

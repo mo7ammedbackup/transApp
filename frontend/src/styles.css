@@ -339,3 +339,12 @@ tbody tr:hover, tbody tr.selected-row { background: #f5faf6; }
   .login-form-wrap > h1 { font-size: 25px; }
   .login-footer { font-size: 8px; }
 }
+.scanner-dialog:has(.scan-card) { max-height: calc(100dvh - 24px); }
+.scanner-dialog:has(.scan-card) .scanner-frame { max-height: 32dvh; flex-shrink: 0; }
+.scan-card { flex: 0 0 auto; margin-top: 10px; padding: 12px; border: 1px solid #d7e9dc; border-radius: 7px; font-size: 12px; }
+.scan-card-title { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+.scan-card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+.scan-card-grid label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.scan-card-grid input, .scan-card-grid select { min-width: 0; min-height: 36px; font-size: 16px; }
+.scan-card-total { display: flex; justify-content: space-between; margin-top: 8px; }
+.scan-card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
