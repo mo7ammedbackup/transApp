@@ -49,7 +49,7 @@ export default function PurchasingSettings({ isArabic, preferences, onSave, onBa
     setSaved(false);
   }
 
-  function select(label: string, value: string, key: keyof Omit<PurchasingPreferences, 'mergeDuplicateItems' | 'pauseAtQuantityAndPrice' | 'scanPauseSeconds' | 'autoResumeScan' | 'highlightLastItem'>, options: Lookup[]) {
+  function select(label: string, value: string, key: keyof Omit<PurchasingPreferences, 'mergeDuplicateItems' | 'pauseAtQuantityAndPrice' | 'scanPauseSeconds' | 'autoResumeScan' | 'highlightLastItem' | 'focusExistingItem'>, options: Lookup[]) {
     return <label>{label}<select value={value} onChange={event => update(key, event.target.value)}>
       <option value="">{t('دون قيمة افتراضية', 'No default')}</option>
       {options.map(option => <option key={String(option.code)} value={String(option.code)}>{option.code} · {option.name}</option>)}
@@ -97,6 +97,10 @@ export default function PurchasingSettings({ isArabic, preferences, onSave, onBa
         <label className="settings-toggle">
           <input type="checkbox" checked={values.highlightLastItem} onChange={event => update('highlightLastItem', event.target.checked)} />
           <span><b>{t('تمييز آخر صنف', 'Highlight the last item')}</b><small>{t('إبراز سطر آخر صنف تمت قراءته.', 'Flash the line of the last scanned item.')}</small></span>
+        </label>
+        <label className="settings-toggle">
+          <input type="checkbox" checked={values.focusExistingItem} onChange={event => update('focusExistingItem', event.target.checked)} />
+          <span><b>{t('الانتقال إلى الصنف الموجود', 'Jump to the existing item')}</b><small>{t('عند تكرار صنف مجمّع تنتقل الشاشة إلى سطره.', 'When a merged item repeats, scroll to its line.')}</small></span>
         </label>
         <div className="settings-grid">
           <label>{t('مدة التوقف بعد القراءة (ثوانٍ)', 'Pause after a scan (seconds)')}<input type="number" min="1" max="30" step="1" required value={values.scanPauseSeconds || ''} onChange={event => update('scanPauseSeconds', Number(event.target.value))} /></label>

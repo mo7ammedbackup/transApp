@@ -123,6 +123,9 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
   const [scannerOpen, setScannerOpen] = useState(false);
   const [pending, setPendingState] = useState<PendingScan | null>(null);
   const pendingRef = useRef<PendingScan | null>(null);
+  // Latest scan handler and a queue, so that back-to-back scans never work on stale data.
+  const addBarcodeRef = useRef<((code: string, source: BarcodeSource) => Promise<{ name: string; requiresExpiry: boolean }>) | null>(null);
+  const scanQueue = useRef<Promise<unknown>>(Promise.resolve());
   const [closingScanner, setClosingScanner] = useState(false);
   const [documentType, setDocumentType] = useState('');
   const [taxType, setTaxType] = useState('');
@@ -133,7 +136,6 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
   const [costCenter, setCostCenter] = useState('');
   const [projectNo, setProjectNo] = useState('');
   const [lines, setLines] = useState<PurchaseLineInput[]>([]);
-  const [nextLineId, setNextLineId] = useState(1);
   const [expiryFocusId, setExpiryFocusId] = useState<number | null>(null);
   const quickInput = useRef<HTMLInputElement>(null);
   const expiryInputs = useRef(new Map<number, HTMLInputElement>());
@@ -314,6 +316,11 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
     window.setTimeout(() => setFlashLineId(null), 650);
   }
 
+  function focusLine(lineId: number) {
+    if (!preferences.focusExistingItem) return;
+    window.setTimeout(() => document.querySelector(`[data-line-id="${lineId}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 0);
+  }
+
   function removeLine(lineId: number) {
     if (!window.confirm(isArabic ? 'هل تريد حذف هذا البند؟' : 'Remove this line?')) return;
     setLines(current => current.filter(entry => entry.id !== lineId));
@@ -389,21 +396,22 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
     const unitCode = item.barcode_unit || item.default_pur_unit || item.main_unit || item.unit;
     const targetWarehouse = warehouseForNewLine();
     const { costCenterCode: defaultLineCenter, projectNo: defaultLineProject } = defaultLineDimensions();
-    const existing = preferences.mergeDuplicateItems && !item.requiresExpiry && lines.find(line => line.itemCode === String(item.code)
+    const existing = preferences.mergeDuplicateItems && !item.requiresExpiry && linesRef.current.find(line => line.itemCode === String(item.code)
       && line.unit === unitCode && line.warehouseCode === targetWarehouse
       && line.costCenterCode === defaultLineCenter && line.projectNo === defaultLineProject);
     if (existing) {
-      updateLine(existing.id, { quantity: String(Number(existing.quantity || 0) + 1) });
+      linesRef.current = linesRef.current.map(line => line.id === existing.id ? { ...line, quantity: String(Number(line.quantity || 0) + 1) } : line);
+      setLines(linesRef.current);
       flashLine(existing.id);
+      focusLine(existing.id);
       setExpiryFocusId(null);
       setItemQuery('');
       setQuickOpen(false);
       if (focusQuickEntry) quickInput.current?.focus();
       return existing.id;
     }
-    const id = nextLineId;
-    setNextLineId(current => current + 1);
-    setLines(current => [...current, {
+    const id = Date.now();
+    linesRef.current = [...linesRef.current, {
       ...blankLine(id),
       itemCode: String(item.code),
       unit: unitCode,
@@ -411,7 +419,8 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
       warehouseCode: targetWarehouse,
       costCenterCode: defaultLineCenter,
       projectNo: defaultLineProject,
-    }]);
+    }];
+    setLines(linesRef.current);
     flashLine(id);
     setItemQuery('');
     setQuickOpen(false);
@@ -446,19 +455,21 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
     const newId = Date.now();
     const draft = scan.draft;
     const itemCode = String(scan.item.code);
-    setLines(current => {
-      // A different price stays on its own line so that the edit is not lost.
-      const existing = preferences.mergeDuplicateItems && !scan.item.requiresExpiry && current.find(line => line.itemCode === itemCode
-        && line.unit === draft.unit && line.warehouseCode === draft.warehouseCode && Number(line.unitPrice) === Number(draft.unitPrice)
-        && line.costCenterCode === draft.costCenterCode && line.projectNo === draft.projectNo);
-      if (!existing) return [...current, { ...draft, id: newId, itemCode }];
-      return current.map(line => line.id === existing.id ? {
+    const current = linesRef.current;
+    // A different price stays on its own line so that the edit is not lost.
+    const existing = preferences.mergeDuplicateItems && !scan.item.requiresExpiry && current.find(line => line.itemCode === itemCode
+      && line.unit === draft.unit && line.warehouseCode === draft.warehouseCode && Number(line.unitPrice) === Number(draft.unitPrice)
+      && line.costCenterCode === draft.costCenterCode && line.projectNo === draft.projectNo);
+    linesRef.current = existing
+      ? current.map(line => line.id === existing.id ? {
         ...line,
         quantity: String(Number(line.quantity || 0) + Number(draft.quantity)),
         discountAmount: String(Number(line.discountAmount || 0) + Number(draft.discountAmount || 0)),
-      } : line);
-    });
-    flashLine(newId);
+      } : line)
+      : [...current, { ...draft, id: newId, itemCode }];
+    setLines(linesRef.current);
+    flashLine(existing ? existing.id : newId);
+    if (existing) focusLine(existing.id);
   }
 
   function holdScan(item: ItemLookup, barcode: string) {
@@ -530,6 +541,44 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
       throw error;
     }
   }
+
+  // Camera and external reader share one queue: scans are handled in order.
+  function queueScan(code: string, source: BarcodeSource) {
+    const result = scanQueue.current.then(() => addBarcodeRef.current!(code, source));
+    scanQueue.current = result.catch(() => undefined);
+    return result;
+  }
+  addBarcodeRef.current = addBarcode;
+
+  function readExternal(code: string) {
+    prepareBarcodeAudio();
+    setLookupError('');
+    void queueScan(code, 'keyboard').catch(error => {
+      setLookupError(`${code}: ${error instanceof Error ? error.message : t('تعذر البحث عن الصنف بالباركود', 'Could not find the item by barcode')}`);
+    });
+  }
+
+  // External reader while no field has focus: fast keystrokes ending with Enter.
+  const readExternalRef = useRef(readExternal);
+  readExternalRef.current = readExternal;
+  useEffect(() => {
+    if (scannerOpen) return;
+    let buffer = '';
+    let lastKey = 0;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select') || event.ctrlKey || event.altKey || event.metaKey) { buffer = ''; return; }
+      const now = Date.now();
+      if (now - lastKey > 80) buffer = '';
+      lastKey = now;
+      if (event.key === 'Enter') {
+        if (buffer.length >= 4) { event.preventDefault(); readExternalRef.current(buffer); }
+        buffer = '';
+      } else if (event.key.length === 1) buffer += event.key;
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [scannerOpen]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -642,7 +691,7 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
               <label className="po-description-field">{t('الوصف', 'Description')}<input maxLength={500} value={description} onChange={event => setDescription(event.target.value)} /></label>
             </div>
 
-            <div className="po-lines-heading"><h3>{isRequest ? t('بنود الطلب', 'Request lines') : t('بنود الأمر', 'Order lines')}</h3><button type="button" className="secondary-button" onClick={() => { setLines(current => [...current, { ...blankLine(nextLineId), warehouseCode: warehouseForNewLine(), ...defaultLineDimensions() }]); setNextLineId(id => id + 1); }}><Plus size={15} />{t('إضافة بند يدوي', 'Add line')}</button></div>
+            <div className="po-lines-heading"><h3>{isRequest ? t('بنود الطلب', 'Request lines') : t('بنود الأمر', 'Order lines')}</h3><button type="button" className="secondary-button" onClick={() => { setLines(current => [...current, { ...blankLine(Date.now()), warehouseCode: warehouseForNewLine(), ...defaultLineDimensions() }]); }}><Plus size={15} />{t('إضافة بند يدوي', 'Add line')}</button></div>
             <div className="quick-entry-wrap">
               <label className="quick-entry-search">{t('إضافة صنف سريعًا', 'Quick item entry')}<span className="search-box"><Search size={16} /><input ref={quickInput} value={itemQuery} onFocus={() => setQuickOpen(true)} onChange={event => { setItemQuery(event.target.value); setQuickOpen(true); }} onKeyDown={event => {
                 if (event.key !== 'Enter') return;
@@ -651,13 +700,9 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
                 if (!query) return;
                 if (/^\d{6,64}$/.test(query) || filteredItems[0]?.barcode_unit) {
                   prepareBarcodeAudio();
-                  void addBarcode(query, 'keyboard').then(() => {
-                    setItemQuery('');
-                    setQuickOpen(false);
-                    setLookupError('');
-                  }).catch(error => {
-                    setLookupError(error instanceof Error ? error.message : t('تعذر البحث عن الصنف بالباركود', 'Could not find the item by barcode'));
-                  });
+                  setItemQuery('');
+                  setQuickOpen(false);
+                  readExternal(query);
                 } else if (filteredItems[0]) {
                   addItem(filteredItems[0]);
                   setItemQuery('');
@@ -676,7 +721,7 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
                 const gross = Number(line.quantity || 0) * Number(line.unitPrice || 0);
                 const net = Math.max(0, gross - Number(line.discountAmount || 0));
                 const selectedWarehouse = warehouses.find(option => String(option.code) === line.warehouseCode);
-                return <div className={`po-line-row ${flashLineId === line.id ? 'po-line-flash' : ''}`} key={line.id}>
+                return <div className={`po-line-row ${flashLineId === line.id ? 'po-line-flash' : ''}`} key={line.id} data-line-id={line.id}>
                   <div className="po-line-title"><b>{t(`بند ${index + 1}`, `Line ${index + 1}`)}</b><button type="button" className="row-more" aria-label={t('حذف البند', 'Remove line')} disabled={lines.length === 1} onClick={() => removeLine(line.id)}><Trash2 size={15} /></button></div>
                   <label>{t('الصنف', 'Item')}<select required value={line.itemCode} onChange={event => selectItem(line, event.target.value)}><option value="">{t('اختر الصنف', 'Select item')}</option>{items.map(option => <option key={String(option.code)} value={option.code}>{option.code} · {option.name}</option>)}</select></label>
                   <label>{t('الوحدة', 'Unit')}<select required value={line.unit} disabled={!item} onChange={event => { const unitCode = event.target.value; updateLine(line.id, { unit: unitCode, unitPrice: '' }); void refreshLinePrice(line.id, line.itemCode, unitCode, line.warehouseCode); }}><option value="">—</option>{item?.units.map(unit => <option key={unit.unit_code} value={unit.unit_code}>{unit.unit_name}</option>)}</select></label>
@@ -700,7 +745,7 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
           </form>
         )}
       </section>
-      {scannerOpen && <Suspense fallback={<div className="modal-backdrop scanner-backdrop"><div className="scanner-loading">{t('جارٍ تحميل قارئ الباركود…', 'Loading barcode scanner…')}</div></div>}><BarcodeScannerModal pauseSeconds={preferences.scanPauseSeconds} autoResume={preferences.autoResumeScan} isArabic={isArabic} paused={Boolean(pending?.editing) || closingScanner} onClose={() => pendingRef.current ? setClosingScanner(true) : closeScanner()} onDetected={code => addBarcode(code, 'camera')}>
+      {scannerOpen && <Suspense fallback={<div className="modal-backdrop scanner-backdrop"><div className="scanner-loading">{t('جارٍ تحميل قارئ الباركود…', 'Loading barcode scanner…')}</div></div>}><BarcodeScannerModal pauseSeconds={preferences.scanPauseSeconds} autoResume={preferences.autoResumeScan} isArabic={isArabic} paused={Boolean(pending?.editing) || closingScanner} onClose={() => pendingRef.current ? setClosingScanner(true) : closeScanner()} onDetected={code => queueScan(code, 'camera')}>
       {pending && <ScanItemCard isArabic={isArabic} name={pending.item.name} code={String(pending.item.code)} barcode={pending.barcode} draft={pending.draft} units={pending.item.units}
         warehouses={warehouseMode === 1 ? undefined : warehouses} costCenters={costCenterLineRequired ? costCenters : undefined} projects={projectLineRequired ? projects : undefined}
         showDiscount={!isRequest} requiresExpiry={pending.item.requiresExpiry} minExpiry={dateAfter(documentDate)} closing={closingScanner}

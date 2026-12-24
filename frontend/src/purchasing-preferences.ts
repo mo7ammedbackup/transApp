@@ -4,6 +4,7 @@ export type PurchasingPreferences = {
   scanPauseSeconds: number;
   autoResumeScan: boolean;
   highlightLastItem: boolean;
+  focusExistingItem: boolean;
   defaultWarehouse: string;
   defaultCurrency: string;
   defaultCostCenter: string;
@@ -20,6 +21,7 @@ export const emptyPurchasingPreferences: PurchasingPreferences = {
   scanPauseSeconds: 3,
   autoResumeScan: true,
   highlightLastItem: true,
+  focusExistingItem: true,
   defaultWarehouse: '',
   defaultCurrency: '',
   defaultCostCenter: '',
@@ -39,6 +41,7 @@ export function loadPurchasingPreferences(): PurchasingPreferences {
       scanPauseSeconds: typeof stored?.scanPauseSeconds === 'number' && stored.scanPauseSeconds >= 1 && stored.scanPauseSeconds <= 30 ? stored.scanPauseSeconds : 3,
       autoResumeScan: stored?.autoResumeScan !== false,
       highlightLastItem: stored?.highlightLastItem !== false,
+      focusExistingItem: stored?.focusExistingItem !== false,
       pauseAtQuantityAndPrice: stored?.pauseAtQuantityAndPrice === true,
       defaultWarehouse: typeof stored?.defaultWarehouse === 'string' ? stored.defaultWarehouse : '',
       defaultCurrency: typeof stored?.defaultCurrency === 'string' ? stored.defaultCurrency : '',
