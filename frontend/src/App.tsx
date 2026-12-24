@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, checkServerHealth, getConnectionSettings, isConnectionConfigured, setConnectionSettings, setAuthState, clearAuthState, getAuthSession, type ConnectionSettings, type HealthCheckResult } from './api';
+import { api, AUTH_INVALID_EVENT, checkServerHealth, getConnectionSettings, isConnectionConfigured, setConnectionSettings, setAuthState, clearAuthState, getAuthSession, type ConnectionSettings, type HealthCheckResult } from './api';
 import { ArrowLeft, ArrowRight, Bell, Boxes, ChevronDown, CircleHelp, ClipboardList, FileText, Globe2, LogOut, MoreHorizontal, PackageSearch, Plus, RefreshCw, Search, Settings2, ShieldCheck, Sparkles, X } from 'lucide-react';
 import PurchasingDocumentForm, { type CreatedDocument } from './PurchasingDocumentForm';
 import PurchasingSettings from './PurchasingSettings';
@@ -157,10 +157,30 @@ export default function App() {
   const isArabic = language === 1;
   const t = (ar: string, en: string) => isArabic ? ar : en;
 
+  function clearSessionView(message = '') {
+    setSession(null);
+    setCreateOpen(false);
+    setCreateMenuOpen(false);
+    setDocuments([]);
+    setSummary(emptySummary);
+    setPurchaseAccess(null);
+    setSelected(null);
+    setLines([]);
+    setNotice(message);
+  }
+
   useEffect(() => {
     document.documentElement.lang = isArabic ? 'ar' : 'en';
     document.documentElement.dir = isArabic ? 'rtl' : 'ltr';
   }, [isArabic]);
+
+  useEffect(() => {
+    const handleInvalidSession = (event: Event) => {
+      clearSessionView((event as CustomEvent<string>).detail);
+    };
+    window.addEventListener(AUTH_INVALID_EVENT, handleInvalidSession);
+    return () => window.removeEventListener(AUTH_INVALID_EVENT, handleInvalidSession);
+  }, []);
 
   useEffect(() => {
     if (!session) return;
@@ -248,15 +268,7 @@ export default function App() {
       console.warn('Server logout could not be confirmed; clearing local authentication anyway.', error);
     }
     await clearAuthState();
-    setSession(null);
-    setCreateOpen(false);
-    setCreateMenuOpen(false);
-    setDocuments([]);
-    setSummary(emptySummary);
-    setPurchaseAccess(null);
-    setSelected(null);
-    setLines([]);
-    setNotice('');
+    clearSessionView();
 
   }
 

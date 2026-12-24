@@ -1,5 +1,17 @@
 # Implementation Log
 
+## 2026-12-18 — Phase 1 account-status enforcement
+
+- Added a shared Oracle account-status check for protected API requests. `USER_R.INACTIVE=1` and a missing `USER_R` row reject the request with HTTP 401 and add its JWT ID to the existing revocation list; Oracle status-query failures return HTTP 503 rather than allowing the request.
+- Reused strict status validation during login so malformed `USER_R.INACTIVE` values fail closed, and aligned the suspended-account message with the specified text.
+- Unified demo-mode JWT signing with Oracle-mode sessions so every newly issued token has a revocable JWT ID.
+- Added a session ID shared by renewed tokens so logout and account suspension revoke the full login session; legacy tokens without a session ID still revoke by token ID.
+- Exempted the logout endpoint from the Oracle status lookup so a user can still end a session when Oracle is unavailable.
+- Rechecked `USER_R.INACTIVE` immediately before purchase-request and purchase-order insert procedures, alongside the existing immediate permission/activity checks.
+- On authenticated HTTP 401 responses, the frontend clears its tab/process-scoped credentials and returns to the sign-in screen with the server message. Permission-denied HTTP 403 responses do not clear the session.
+- Added unit coverage for active, null, disabled, missing, and invalid Oracle status values, plus session-family revocation and expiry. `npm test` passes 15/15; `npm run build` passes TypeScript and Vite.
+- No schema, stored procedure, or business-data changes were made. Oracle status transitions and Android process-session behavior were not integration-tested. JWT revocation is still process-memory-only and is lost on backend restart; durable revocation was deferred pending a storage decision.
+
 ## 2026-12-04
 
 - Reviewed `dynamic_schema.md`; it specifies a bilingual React ERP client, REST backend, dynamic Oracle schema routing, CLOB normalization, safe filters, caching and sales workflows.

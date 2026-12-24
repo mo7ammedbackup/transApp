@@ -22,6 +22,7 @@ export type ConnectionSettings = {
 
 const SETTINGS_KEY = 'erp-connection-settings';
 const AUTH_STATE_KEY = 'erp-process-auth';
+export const AUTH_INVALID_EVENT = 'erp-auth-invalid';
 
 type AuthState = { token: string; session: Record<string, unknown> };
 type ProcessSessionPlugin = {
@@ -228,6 +229,7 @@ export async function clearAuthState() {
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<Envelope<T> & { token?: string; session?: Record<string, unknown> }> {
   const context = sessionContext;
+  const requestToken = token;
   const url = getApiUrl(path);
   let response: Response;
   try {
@@ -235,7 +237,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<E
       ...options,
       headers: {
         'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(requestToken ? { Authorization: `Bearer ${requestToken}` } : {}),
         ...(context.db_schema ? { 'X-ERP-Schema': String(context.db_schema) } : {}),
         ...(context.lang_no ? { 'X-ERP-Language': String(context.lang_no) } : {}),
         ...options.headers,
@@ -255,6 +257,12 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<E
   }
   if (!response.ok) {
     console.error('API returned an HTTP error:', { url, status: response.status, body });
+    if (response.status === 401 && requestToken && token === requestToken) {
+      await clearAuthState();
+      window.dispatchEvent(new CustomEvent<string>(AUTH_INVALID_EVENT, {
+        detail: body.status?.message || 'انتهت صلاحية الجلسة؛ يرجى تسجيل الدخول مجدداً',
+      }));
+    }
     throw new Error(`${body.status?.message || `HTTP ${response.status}`} · ${url} · HTTP ${response.status}`);
   }
   return body;

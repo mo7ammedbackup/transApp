@@ -18,6 +18,8 @@ import {
 } from '../src/oracle/purchasing.js';
 import { envelope } from '../src/common/envelope.js';
 import { decryptLegacyPassword } from '../src/security/legacy-password.js';
+import { assertOracleUserActive, InactiveUserError, MissingUserError } from '../src/security/active-user.js';
+import { createSessionRevocations } from '../src/security/session-revocations.js';
 
 test('schema resolver rejects injection', () => {
   assert.equal(resolveSchema('IAS_2026'), 'IAS_2026');
@@ -202,4 +204,48 @@ test('legacy password cipher subtracts the stored string length from ASCII value
   assert.equal(decryptLegacyPassword('2   '), '1');
   assert.equal(decryptLegacyPassword(''), null);
   assert.equal(decryptLegacyPassword('\u0001'), null);
+});
+
+test('protected Oracle sessions allow active users and reject disabled or missing users', async () => {
+  const queriedUsers = [];
+  const connectionFor = status => ({
+    async execute(sql, binds, options) {
+      assert.match(sql, /NVL\(INACTIVE, 0\) FROM USER_R WHERE U_ID = :userNo/);
+      assert.deepEqual(options, { maxRows: 1 });
+      queriedUsers.push(binds.userNo);
+      return { rows: status === 'missing' ? [] : [[status]] };
+    },
+  });
+
+  await assertOracleUserActive(connectionFor(0), '17');
+  await assertOracleUserActive(connectionFor(null), '18');
+  await assert.rejects(assertOracleUserActive(connectionFor(1), '19'), error =>
+    error instanceof InactiveUserError && error.message === 'حساب المستخدم موقوف، يرجى مراجعة مسؤول النظام');
+  await assert.rejects(assertOracleUserActive(connectionFor('missing'), '20'), MissingUserError);
+  await assert.rejects(assertOracleUserActive(connectionFor(2), '21'), /invalid USER_R\.INACTIVE/);
+  await assert.rejects(assertOracleUserActive(connectionFor(''), '22'), /invalid USER_R\.INACTIVE/);
+  assert.deepEqual(queriedUsers, ['17', '18', '19', '20', '21', '22']);
+});
+
+test('revoking a session invalidates all renewed tokens until their session expires', () => {
+  const revocations = createSessionRevocations();
+  const original = { sid: 'session-1', jti: 'token-1', exp: 200 };
+  const renewed = { sid: 'session-1', jti: 'token-2', exp: 300 };
+
+  revocations.revoke(renewed);
+  revocations.revoke(original);
+  assert.equal(revocations.isRevoked(original, 100), true);
+  assert.equal(revocations.isRevoked(renewed, 100), true);
+  assert.equal(revocations.isRevoked(renewed, 250), true);
+  assert.equal(revocations.isRevoked(renewed, 299), true);
+  assert.equal(revocations.isRevoked(renewed, 300), false);
+});
+
+test('revocation falls back to the token ID for sessions without a session ID', () => {
+  const revocations = createSessionRevocations();
+  const session = { jti: 'legacy-token', exp: 200 };
+
+  revocations.revoke(session);
+  assert.equal(revocations.isRevoked(session, 100), true);
+  assert.equal(revocations.isRevoked(session, 200), false);
 });

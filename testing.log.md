@@ -1,5 +1,17 @@
 # Testing Log
 
+## 2026-12-18 phase 1 account-status enforcement
+
+- `npm test`: passed, 15/15, including active, NULL, disabled (with the specified message), missing, numeric-invalid, and empty-string-invalid `USER_R.INACTIVE` cases, renewed-token session revocation, and expiry.
+- Added focused revocation tests for all renewed tokens in a login session, legacy token-only revocation, and expiry.
+- `npm run build`: passed TypeScript checking and Vite production build.
+- `node --check backend/src/server.js` and `node --check backend/src/security/active-user.js`: passed.
+- `git diff --check`: passed after implementation and documentation updates; reviewed the final tracked diff.
+- Local demo API smoke test: login, logout, and reuse of the old token; reuse was rejected with HTTP 401. The smoke assertions passed, but the PowerShell wrapper returned exit code 1 during process cleanup; a follow-up check confirmed the server stopped and temporary logs were removed. The test did not connect to or write to Oracle.
+- Not exercised against Oracle: suspended-user requests, missing-user requests, Oracle outage handling, permission changes during an open form, and prevention of a save after suspending the account. No Oracle writes were performed.
+- Not exercised on Android/browser: process termination/restart, WebView recreation, or UI handling of an HTTP 401 from a real API.
+- Logout revocations still use process memory; behavior after backend restart is a known limitation.
+
 ## 2026-12-04
 
 - Workspace inspection: only `dynamic_schema.md` existed initially; no pre-existing project or tests were present.

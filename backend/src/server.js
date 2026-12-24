@@ -7,6 +7,8 @@ import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { resolveSchema, resolveSchemaForContext } from './security/schema.js';
 import { closeSchemaPool, getOracleDriver, initializeSchemaPool, withSchemaConnection } from './oracle/pool.js';
+import { assertOracleUserActive, assertUserActiveStatus, InactiveUserError, MissingUserError } from './security/active-user.js';
+import { createSessionRevocations } from './security/session-revocations.js';
 import { decryptLegacyPassword } from './security/legacy-password.js';
 import { buildSafeFilter } from './security/safe-filter.js';
 import { envelope, failure } from './common/envelope.js';
@@ -34,7 +36,7 @@ if (process.env.NODE_ENV === 'production' && corsOrigins.length === 0) {
   throw new Error('Set CORS_ORIGIN to the allowed web and Android app origins before starting in production');
 }
 const cacheTtl = 15 * 60 * 1000;
-const revokedTokens = new Map();
+const sessionRevocations = createSessionRevocations();
 const loginSchema = z.object({
   username: z.string().min(1).max(64), password: z.string().min(1).max(128),
   branch_no: z.string().min(1).max(10),
@@ -137,13 +139,17 @@ app.post('/api/v1/auth/login', async (req, res) => {
       if (!user || String(user[0]) !== value.username || storedPassword !== value.password) {
         return res.status(401).json(failure(401, 'رقم المستخدم أو كلمة المرور غير صحيحة', schema));
       }
-      // INACTIVE=1 means suspended. NVL treats NULL as active (0).
-      if (Number(user[2]) === 1) {
-        return res.status(403).json(failure(403, 'هذا المستخدم موقوف، يرجى مراجعة مسؤول النظام', schema));
+      try {
+        assertUserActiveStatus(user[2]);
+      } catch (error) {
+        if (error instanceof InactiveUserError) {
+          return res.status(403).json(failure(403, error.message, schema));
+        }
+        throw error;
       }
       const session = {
         usr_no: String(user[0]), brn_no: value.branch_no, comp_no: Number(process.env.ERP_COMPANY_CODE || 1),
-        year: value.fiscal_year, activity_no: value.activity_no, lang_no: value.lang_no, db_schema: schema,
+        year: value.fiscal_year, activity_no: value.activity_no, lang_no: value.lang_no, db_schema: schema, sid: randomUUID(),
       };
       const token = signSession(session);
       return res.json({ ...envelope([session], {}, schema), token, session });
@@ -158,9 +164,9 @@ app.post('/api/v1/auth/login', async (req, res) => {
   }
   const session = {
     usr_no: value.username, brn_no: value.branch_no, comp_no: Number(process.env.ERP_COMPANY_CODE || 1),
-    year: value.fiscal_year, activity_no: value.activity_no, lang_no: value.lang_no, db_schema: schema,
+    year: value.fiscal_year, activity_no: value.activity_no, lang_no: value.lang_no, db_schema: schema, sid: randomUUID(),
   };
-  const token = jwt.sign(session, secret, { expiresIn: '8h', issuer: 'erp-platform' });
+  const token = signSession(session);
   res.json({ ...envelope([session], {}, schema), token, session });
 });
 
@@ -170,23 +176,27 @@ app.use('/api/v1', (req, res, next) => {
   try {
     req.session = jwt.verify(token, secret, { issuer: 'erp-platform' });
     resolveSchema(req.session.db_schema);
-    const now = Math.floor(Date.now() / 1000);
-    for (const [jti, expiresAt] of revokedTokens) {
-      if (expiresAt <= now) revokedTokens.delete(jti);
-    }
-    if (req.session.jti && revokedTokens.has(req.session.jti)) {
+    if (sessionRevocations.isRevoked(req.session)) {
       return res.status(401).json(failure(401, 'تم إنهاء الجلسة، يرجى تسجيل الدخول مجدداً'));
     }
-    req.authTokenId = req.session.jti;
-    req.authTokenExpiresAt = req.session.exp;
-    next();
-  } catch { res.status(401).json(failure(401, 'الجلسة غير صالحة أو منتهية')); }
+    if (process.env.DEMO_MODE !== 'false' || req.path === '/auth/logout') return next();
+  } catch { return res.status(401).json(failure(401, 'الجلسة غير صالحة أو منتهية')); }
+
+  void withSchemaConnection(req.session.db_schema, connection =>
+    assertOracleUserActive(connection, req.session.usr_no))
+    .then(() => next())
+    .catch(error => {
+      if (error instanceof InactiveUserError || error instanceof MissingUserError) {
+        sessionRevocations.revoke(req.session);
+        return res.status(401).json(failure(401, error.message, req.session.db_schema));
+      }
+      console.error('Oracle authenticated user status check failed:', error?.code || error?.name || 'unknown error');
+      return res.status(503).json(failure(503, 'تعذر التحقق من حالة المستخدم عبر Oracle', req.session.db_schema));
+    });
 });
 
 app.post('/api/v1/auth/logout', (req, res) => {
-  if (req.authTokenId && req.authTokenExpiresAt) {
-    revokedTokens.set(req.authTokenId, req.authTokenExpiresAt);
-  }
+  sessionRevocations.revoke(req.session);
   res.json(envelope([{ logged_out: true }], {}, req.session.db_schema));
 });
 
@@ -1114,6 +1124,7 @@ app.post('/api/v1/purchasing/requests', async (req, res) => {
         lines: normalizedLines,
       }, requestSession, vendorName, externalSerial, oracleDate);
       // Re-check immediately before the irreversible Oracle package call.
+      await assertOracleUserActive(connection, requestSession.usr_no);
       await requirePurchaseAccess(connection, requestSession, 'request', 'add');
       const latestRequestActivities = await getPurchaseActivities(connection, requestSession);
       if (!latestRequestActivities.some(activity => activity.code === requestSession.activity_no)) {
@@ -1145,6 +1156,10 @@ app.post('/api/v1/purchasing/requests', async (req, res) => {
     });
     res.json({ ...envelope([result], {}, session.db_schema), token, session: updatedSession });
   } catch (error) {
+    if (error instanceof InactiveUserError || error instanceof MissingUserError) {
+      sessionRevocations.revoke(session);
+      return res.status(401).json(failure(401, error.message, session.db_schema));
+    }
     if (error instanceof AccessDeniedError) return res.status(403).json(failure(403, error.message, session.db_schema));
     if (error instanceof OraclePackageError) {
       const status = Number(error.code) === 20999 ? 409 : 422;
@@ -1308,6 +1323,7 @@ app.post('/api/v1/purchasing/orders', async (req, res) => {
       };
       const requestXml = buildPurchaseOrderXml(normalizedOrder, orderSession, vendorName, currencyRate, externalSerial, oracleDate);
       // Re-check immediately before the irreversible Oracle package call.
+      await assertOracleUserActive(connection, orderSession.usr_no);
       await requirePurchaseAccess(connection, orderSession, 'order', 'add');
       const latestOrderActivities = await getPurchaseActivities(connection, orderSession);
       if (!latestOrderActivities.some(activity => activity.code === orderSession.activity_no)) {
@@ -1339,6 +1355,10 @@ app.post('/api/v1/purchasing/orders', async (req, res) => {
     });
     res.json({ ...envelope([result], {}, session.db_schema), token, session: updatedSession });
   } catch (error) {
+    if (error instanceof InactiveUserError || error instanceof MissingUserError) {
+      sessionRevocations.revoke(session);
+      return res.status(401).json(failure(401, error.message, session.db_schema));
+    }
     if (error instanceof AccessDeniedError) return res.status(403).json(failure(403, error.message, session.db_schema));
     if (error instanceof OraclePackageError) {
       const status = Number(error.code) === 20999 ? 409 : 422;
