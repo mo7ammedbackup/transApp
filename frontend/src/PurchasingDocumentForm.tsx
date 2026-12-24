@@ -50,6 +50,7 @@ export type CreatedDocument = {
   session: ActivitySession;
 };
 type Props = {
+  saveBlocked: boolean;
   mode: 'request' | 'order';
   isArabic: boolean;
   activityNo: string;
@@ -82,7 +83,7 @@ function dateAfter(value: string) {
   return date.toISOString().slice(0, 10);
 }
 
-export default function PurchasingDocumentForm({ mode, isArabic, activityNo, preferences, onClose, onCreated }: Props) {
+export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, activityNo, preferences, onClose, onCreated }: Props) {
   const isRequest = mode === 'request';
   const t = (ar: string, en: string) => isArabic ? ar : en;
   const [types, setTypes] = useState<Lookup[]>([]);
@@ -438,6 +439,7 @@ export default function PurchasingDocumentForm({ mode, isArabic, activityNo, pre
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFormError('');
+    if (saveBlocked) return;
     if (!documentActivityNo) { setFormError(t('اختر النشاط المناسب للمستند', 'Select the document activity')); return; }
     if (!isRequest && !supplier) { setFormError(t('اختر المورد من نتائج البحث أولاً', 'Select a supplier from the search results')); return; }
     if (costCenterHeaderRequired && !costCenter) { setFormError(t('اختر مركز التكلفة', 'Select a cost center')); return; }
@@ -599,7 +601,7 @@ export default function PurchasingDocumentForm({ mode, isArabic, activityNo, pre
             </div>
             <div className="po-total"><span>{t('الإجمالي التقديري', 'Estimated total')}</span><strong>{total.toLocaleString()} {currency}</strong></div>
             {formError && <div className="login-error" role="alert">{formError}</div>}
-            <div className="po-form-actions"><button type="button" className="secondary-button" onClick={onClose} disabled={submitting || scannerOpen}>{t('إلغاء', 'Cancel')}</button><button type="submit" className="primary-button" disabled={submitting || lookupBusy || settingsBusy || !settingsReady || !activities.length || ((costCenterHeaderRequired || costCenterLineRequired) && !costCenters.length) || ((projectHeaderRequired || projectLineRequired) && !projects.length) || (!isRequest && vatRequired && !taxes.length) || !types.length || !currencies.length || !warehouses.length}>{submitting ? t('جارٍ الإرسال…', 'Submitting…') : isRequest ? t('حفظ طلب الشراء', 'Save purchase request') : t('حفظ وإرسال للاعتماد', 'Save and submit for approval')}</button></div>
+            {saveBlocked && <div className="login-error" role="alert">{isArabic ? 'أُلغيت صلاحية الإضافة. بياناتك ما زالت ظاهرة، لكن لا يمكن حفظها.' : 'Add permission was revoked. Your entries are still shown but cannot be saved.'}</div>}<div className="po-form-actions"><button type="button" className="secondary-button" onClick={onClose} disabled={submitting || scannerOpen}>{t('إلغاء', 'Cancel')}</button><button type="submit" className="primary-button" disabled={saveBlocked || submitting || lookupBusy || settingsBusy || !settingsReady || !activities.length || ((costCenterHeaderRequired || costCenterLineRequired) && !costCenters.length) || ((projectHeaderRequired || projectLineRequired) && !projects.length) || (!isRequest && vatRequired && !taxes.length) || !types.length || !currencies.length || !warehouses.length}>{submitting ? t('جارٍ الإرسال…', 'Submitting…') : isRequest ? t('حفظ طلب الشراء', 'Save purchase request') : t('حفظ وإرسال للاعتماد', 'Save and submit for approval')}</button></div>
           </form>
         )}
       </section>

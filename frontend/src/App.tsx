@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, AUTH_INVALID_EVENT, checkServerHealth, getConnectionSettings, isConnectionConfigured, setConnectionSettings, setAuthState, clearAuthState, getAuthSession, type ConnectionSettings, type HealthCheckResult } from './api';
+import { ACCESS_DENIED_EVENT, api, AUTH_INVALID_EVENT, checkServerHealth, getConnectionSettings, isConnectionConfigured, setConnectionSettings, setAuthState, clearAuthState, getAuthSession, type ConnectionSettings, type HealthCheckResult } from './api';
 import { ArrowLeft, ArrowRight, Bell, Boxes, ChevronDown, CircleHelp, ClipboardList, FileText, Globe2, LogOut, MoreHorizontal, PackageSearch, Plus, RefreshCw, Search, Settings2, ShieldCheck, Sparkles, X } from 'lucide-react';
 import PurchasingDocumentForm, { type CreatedDocument } from './PurchasingDocumentForm';
 import PurchasingSettings from './PurchasingSettings';
@@ -181,6 +181,35 @@ export default function App() {
     window.addEventListener(AUTH_INVALID_EVENT, handleInvalidSession);
     return () => window.removeEventListener(AUTH_INVALID_EVENT, handleInvalidSession);
   }, []);
+
+  // A 403 means privileges changed after they were loaded: reload them in place.
+  useEffect(() => {
+    if (!session) return;
+    let active = true;
+    const handleAccessDenied = async (event: Event) => {
+      const message = (event as CustomEvent<string>).detail;
+      try {
+        const access = (await api<PurchaseAccess>('/purchasing/access')).data[0];
+        if (!active || !access) return;
+        setPurchaseAccess(access);
+        setCreateMenuOpen(false);
+        if (!access[documentMode].view) {
+          setDocuments([]);
+          setSummary(emptySummary);
+          setSelected(null);
+          setLines([]);
+        }
+        setNotice(message);
+      } catch (error) {
+        console.error('Could not reload purchasing access after HTTP 403.', error);
+      }
+    };
+    window.addEventListener(ACCESS_DENIED_EVENT, handleAccessDenied);
+    return () => {
+      active = false;
+      window.removeEventListener(ACCESS_DENIED_EVENT, handleAccessDenied);
+    };
+  }, [session, documentMode]);
 
   useEffect(() => {
     if (!session) return;
@@ -463,7 +492,7 @@ export default function App() {
           <footer className="page-footer"><span><Sparkles size={14} />{t('مركز العمليات · المشتريات', 'Operations center · Purchasing')}</span><span>ERP <b>v1.0</b></span></footer>
           </>}
         </div>
-        {activeScreen === 'purchasing' && createOpen && canAddCurrent && <PurchasingDocumentForm mode={documentMode} isArabic={isArabic} activityNo={session.activity_no} preferences={preferences} onClose={() => setCreateOpen(false)} onCreated={handleDocumentCreated} />}
+        {activeScreen === 'purchasing' && createOpen && <PurchasingDocumentForm saveBlocked={purchaseAccess !== null && !canAddCurrent} mode={documentMode} isArabic={isArabic} activityNo={session.activity_no} preferences={preferences} onClose={() => setCreateOpen(false)} onCreated={handleDocumentCreated} />}
       </main>
     </div>
   );

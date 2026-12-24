@@ -227,6 +227,8 @@ export async function clearAuthState() {
   }
 }
 
+export const ACCESS_DENIED_EVENT = 'erp-access-denied';
+
 export async function api<T>(path: string, options: RequestInit = {}): Promise<Envelope<T> & { token?: string; session?: Record<string, unknown> }> {
   const context = sessionContext;
   const requestToken = token;
@@ -262,6 +264,9 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<E
       window.dispatchEvent(new CustomEvent<string>(AUTH_INVALID_EVENT, {
         detail: body.status?.message || 'انتهت صلاحية الجلسة؛ يرجى تسجيل الدخول مجدداً',
       }));
+    }
+    if (response.status === 403 && requestToken && token === requestToken && !path.startsWith('/auth/')) {
+      window.dispatchEvent(new CustomEvent<string>(ACCESS_DENIED_EVENT, { detail: body.status?.message || '' }));
     }
     throw new Error(`${body.status?.message || `HTTP ${response.status}`} · ${url} · HTTP ${response.status}`);
   }
