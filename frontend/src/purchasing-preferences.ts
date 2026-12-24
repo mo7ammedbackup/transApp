@@ -1,6 +1,9 @@
 export type PurchasingPreferences = {
   mergeDuplicateItems: boolean;
   pauseAtQuantityAndPrice: boolean;
+  scanPauseSeconds: number;
+  autoResumeScan: boolean;
+  highlightLastItem: boolean;
   defaultWarehouse: string;
   defaultCurrency: string;
   defaultCostCenter: string;
@@ -12,8 +15,11 @@ export type PurchasingPreferences = {
 const STORAGE_KEY = 'erp-purchasing-preferences';
 
 export const emptyPurchasingPreferences: PurchasingPreferences = {
-  mergeDuplicateItems: false,
+  mergeDuplicateItems: true,
   pauseAtQuantityAndPrice: false,
+  scanPauseSeconds: 3,
+  autoResumeScan: true,
+  highlightLastItem: true,
   defaultWarehouse: '',
   defaultCurrency: '',
   defaultCostCenter: '',
@@ -28,7 +34,11 @@ export function loadPurchasingPreferences(): PurchasingPreferences {
     return {
       ...emptyPurchasingPreferences,
       ...stored,
-      mergeDuplicateItems: stored?.mergeDuplicateItems === true,
+      // A saved choice wins; merging is on only when nothing was saved.
+      mergeDuplicateItems: stored?.mergeDuplicateItems !== false,
+      scanPauseSeconds: typeof stored?.scanPauseSeconds === 'number' && stored.scanPauseSeconds >= 1 && stored.scanPauseSeconds <= 30 ? stored.scanPauseSeconds : 3,
+      autoResumeScan: stored?.autoResumeScan !== false,
+      highlightLastItem: stored?.highlightLastItem !== false,
       pauseAtQuantityAndPrice: stored?.pauseAtQuantityAndPrice === true,
       defaultWarehouse: typeof stored?.defaultWarehouse === 'string' ? stored.defaultWarehouse : '',
       defaultCurrency: typeof stored?.defaultCurrency === 'string' ? stored.defaultCurrency : '',

@@ -302,6 +302,17 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
     }
   }
 
+  function flashLine(lineId: number) {
+    if (!preferences.highlightLastItem) return;
+    setFlashLineId(lineId);
+    window.setTimeout(() => setFlashLineId(null), 650);
+  }
+
+  function removeLine(lineId: number) {
+    if (!window.confirm(isArabic ? 'هل تريد حذف هذا البند؟' : 'Remove this line?')) return;
+    setLines(current => current.filter(entry => entry.id !== lineId));
+  }
+
   function scheduleBarcodeFocusReturn(lineId: number) {
     if (postEditScan.current?.lineId !== lineId) return;
     clearFocusReturnTimer();
@@ -312,7 +323,7 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
       focusReturnTimer.current = null;
       if (scan.source === 'camera') setScannerOpen(true);
       else quickInput.current?.focus();
-    }, 3000);
+    }, preferences.scanPauseSeconds * 1000);
   }
 
   function pauseBarcodeFocusReturn(lineId: number) {
@@ -377,8 +388,7 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
       && line.costCenterCode === defaultLineCenter && line.projectNo === defaultLineProject);
     if (existing) {
       updateLine(existing.id, { quantity: String(Number(existing.quantity || 0) + 1) });
-      setFlashLineId(existing.id);
-      window.setTimeout(() => setFlashLineId(null), 650);
+      flashLine(existing.id);
       setExpiryFocusId(null);
       setItemQuery('');
       setQuickOpen(false);
@@ -396,6 +406,7 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
       costCenterCode: defaultLineCenter,
       projectNo: defaultLineProject,
     }]);
+    flashLine(id);
     setItemQuery('');
     setQuickOpen(false);
     if (item.requiresExpiry) setExpiryFocusId(id);
@@ -582,7 +593,7 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
                 const net = Math.max(0, gross - Number(line.discountAmount || 0));
                 const selectedWarehouse = warehouses.find(option => String(option.code) === line.warehouseCode);
                 return <div className={`po-line-row ${flashLineId === line.id ? 'po-line-flash' : ''}`} key={line.id}>
-                  <div className="po-line-title"><b>{t(`بند ${index + 1}`, `Line ${index + 1}`)}</b><button type="button" className="row-more" aria-label={t('حذف البند', 'Remove line')} disabled={lines.length === 1} onClick={() => setLines(current => current.filter(entry => entry.id !== line.id))}><Trash2 size={15} /></button></div>
+                  <div className="po-line-title"><b>{t(`بند ${index + 1}`, `Line ${index + 1}`)}</b><button type="button" className="row-more" aria-label={t('حذف البند', 'Remove line')} disabled={lines.length === 1} onClick={() => removeLine(line.id)}><Trash2 size={15} /></button></div>
                   <label>{t('الصنف', 'Item')}<select required value={line.itemCode} onChange={event => selectItem(line, event.target.value)}><option value="">{t('اختر الصنف', 'Select item')}</option>{items.map(option => <option key={String(option.code)} value={option.code}>{option.code} · {option.name}</option>)}</select></label>
                   <label>{t('الوحدة', 'Unit')}<select required value={line.unit} disabled={!item} onChange={event => { const unitCode = event.target.value; updateLine(line.id, { unit: unitCode, unitPrice: '' }); void refreshLinePrice(line.id, line.itemCode, unitCode, line.warehouseCode); }}><option value="">—</option>{item?.units.map(unit => <option key={unit.unit_code} value={unit.unit_code}>{unit.unit_name}</option>)}</select></label>
                   {costCenterLineRequired && <label>{t('مركز التكلفة', 'Cost center')}<select required value={line.costCenterCode} onChange={event => updateLine(line.id, { costCenterCode: event.target.value })}><option value="">{t('اختر مركز التكلفة', 'Select a cost center')}</option>{costCenters.map(option => <option key={String(option.code)} value={option.code}>{option.code} · {option.name}</option>)}</select></label>}
@@ -605,7 +616,7 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
           </form>
         )}
       </section>
-      {scannerOpen && <Suspense fallback={<div className="modal-backdrop scanner-backdrop"><div className="scanner-loading">{t('جارٍ تحميل قارئ الباركود…', 'Loading barcode scanner…')}</div></div>}><BarcodeScannerModal isArabic={isArabic} onClose={() => setScannerOpen(false)} onDetected={code => addBarcode(code, 'camera')} /></Suspense>}
+      {scannerOpen && <Suspense fallback={<div className="modal-backdrop scanner-backdrop"><div className="scanner-loading">{t('جارٍ تحميل قارئ الباركود…', 'Loading barcode scanner…')}</div></div>}><BarcodeScannerModal pauseSeconds={preferences.scanPauseSeconds} autoResume={preferences.autoResumeScan} isArabic={isArabic} onClose={() => setScannerOpen(false)} onDetected={code => addBarcode(code, 'camera')} /></Suspense>}
     </div>
   );
 }

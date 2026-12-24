@@ -5,12 +5,14 @@ import { Camera, X } from 'lucide-react';
 type ScanResult = { name: string; requiresExpiry: boolean };
 type StatusKind = 'info' | 'success' | 'error';
 type Props = {
+  pauseSeconds: number;
+  autoResume: boolean;
   isArabic: boolean;
   onClose: () => void;
   onDetected: (code: string) => Promise<ScanResult>;
 };
 
-export default function BarcodeScannerModal({ isArabic, onClose, onDetected }: Props) {
+export default function BarcodeScannerModal({ pauseSeconds, autoResume, isArabic, onClose, onDetected }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const controlsRef = useRef<{ stop: () => void } | null>(null);
   const onDetectedRef = useRef(onDetected);
@@ -20,6 +22,8 @@ export default function BarcodeScannerModal({ isArabic, onClose, onDetected }: P
   const [status, setStatus] = useState('');
   const [statusKind, setStatusKind] = useState<StatusKind>('info');
   const [flash, setFlash] = useState(false);
+  const pausedUntil = useRef(0);
+  const [waitingResume, setWaitingResume] = useState(false);
   const t = (ar: string, en: string) => isArabic ? ar : en;
 
   useEffect(() => {
@@ -46,12 +50,14 @@ export default function BarcodeScannerModal({ isArabic, onClose, onDetected }: P
       if (!active || !result) return;
       const code = result.getText().trim();
       const now = Date.now();
-      if (!code || processing.current.has(code) || now - (lastScanned.current.get(code) || 0) < 1500) return;
+      if (!code || now < pausedUntil.current || processing.current.size || processing.current.has(code) || now - (lastScanned.current.get(code) || 0) < 1500) return;
       processing.current.add(code);
       try {
         const scanned = await onDetectedRef.current(code);
         if (!active) return;
         lastScanned.current.set(code, Date.now());
+        pausedUntil.current = autoResume ? Date.now() + pauseSeconds * 1000 : Infinity;
+        setWaitingResume(!autoResume);
         setFlash(true);
         window.setTimeout(() => setFlash(false), 350);
         setStatusKind('success');
@@ -131,6 +137,7 @@ export default function BarcodeScannerModal({ isArabic, onClose, onDetected }: P
           <Camera className="scanner-camera-icon" size={17} />
         </div>
         <div className={`scanner-status scanner-status-${statusKind}`} role={statusKind === 'error' ? 'alert' : 'status'}>{status || t('بانتظار قراءة الباركود', 'Waiting for barcode')}</div>
+        {waitingResume && <button type="button" className="primary-button" onClick={() => { pausedUntil.current = 0; setWaitingResume(false); }}>{t('استئناف القراءة', 'Resume scanning')}</button>}
       </section>
     </div>
   );

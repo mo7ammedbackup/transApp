@@ -49,7 +49,7 @@ export default function PurchasingSettings({ isArabic, preferences, onSave, onBa
     setSaved(false);
   }
 
-  function select(label: string, value: string, key: keyof Omit<PurchasingPreferences, 'mergeDuplicateItems' | 'pauseAtQuantityAndPrice'>, options: Lookup[]) {
+  function select(label: string, value: string, key: keyof Omit<PurchasingPreferences, 'mergeDuplicateItems' | 'pauseAtQuantityAndPrice' | 'scanPauseSeconds' | 'autoResumeScan' | 'highlightLastItem'>, options: Lookup[]) {
     return <label>{label}<select value={value} onChange={event => update(key, event.target.value)}>
       <option value="">{t('دون قيمة افتراضية', 'No default')}</option>
       {options.map(option => <option key={String(option.code)} value={String(option.code)}>{option.code} · {option.name}</option>)}
@@ -90,7 +90,16 @@ export default function PurchasingSettings({ isArabic, preferences, onSave, onBa
           <input type="checkbox" checked={values.pauseAtQuantityAndPrice} onChange={event => update('pauseAtQuantityAndPrice', event.target.checked)} />
           <span><b>{t('التوقف عند الكمية والسعر', 'Pause at quantity and price')}</b><small>{t('بعد قراءة الباركود، ينتقل التركيز إلى الكمية والسعر. وبعد تعديلهما والانتظار بضع ثوانٍ يعود إلى حقل قراءة الباركود أو يعيد فتح الكاميرا.', 'After a barcode scan, focus moves to quantity and price. A few seconds after editing, focus returns to barcode entry or the camera reopens.')}</small></span>
         </label>
+        <label className="settings-toggle">
+          <input type="checkbox" checked={values.autoResumeScan} onChange={event => update('autoResumeScan', event.target.checked)} />
+          <span><b>{t('الاستئناف التلقائي للقراءة', 'Resume scanning automatically')}</b><small>{t('عند إيقافه تنتظر الكاميرا الضغط على زر الاستئناف بعد كل قراءة.', 'When off, the camera waits for the resume button after each scan.')}</small></span>
+        </label>
+        <label className="settings-toggle">
+          <input type="checkbox" checked={values.highlightLastItem} onChange={event => update('highlightLastItem', event.target.checked)} />
+          <span><b>{t('تمييز آخر صنف', 'Highlight the last item')}</b><small>{t('إبراز سطر آخر صنف تمت قراءته.', 'Flash the line of the last scanned item.')}</small></span>
+        </label>
         <div className="settings-grid">
+          <label>{t('مدة التوقف بعد القراءة (ثوانٍ)', 'Pause after a scan (seconds)')}<input type="number" min="1" max="30" step="1" required value={values.scanPauseSeconds || ''} onChange={event => update('scanPauseSeconds', Number(event.target.value))} /></label>
           {select(t('المخزن الافتراضي', 'Default warehouse'), values.defaultWarehouse, 'defaultWarehouse', warehouses)}
           {select(t('العملة الافتراضية', 'Default currency'), values.defaultCurrency, 'defaultCurrency', currencies)}
           {select(t('مركز التكلفة الافتراضي', 'Default cost center'), values.defaultCostCenter, 'defaultCostCenter', costCenters)}
