@@ -359,7 +359,7 @@ async function getPurchaseAccess(connection, session) {
       order: { view: true, add: true },
     };
   }
-  const [branchResult, privilegeResult] = await Promise.all([
+  const [branchResult, privilegeResult, screenResult] = await Promise.all([
     connection.execute(
       `SELECT NVL(ADD_FLAG, 0), NVL(VIEW_FLAG, 0)
          FROM S_BRN_USR_PRIV WHERE U_ID = :userNo AND BRN_NO = :branchNo`,
@@ -371,7 +371,17 @@ async function getPurchaseAccess(connection, session) {
         GROUP BY AP_TYPE`,
       { userNo },
     ),
+    // Onyx screen privileges: 125 = purchase request, 126 = purchase order.
+    connection.execute(
+      `SELECT FORM_NO, MAX(NVL(AD_FLAG, 0)), MAX(NVL(VIEW_FLAG, 0))
+         FROM PRIVILEGE WHERE U_ID = :userNo AND FORM_NO IN (125, 126)
+        GROUP BY FORM_NO`,
+      { userNo },
+    ),
   ]);
+  const screens = new Map((screenResult.rows || []).map(([formNo, add, view]) => [
+    Number(formNo), { add: Number(add) === 1, view: Number(view) === 1 },
+  ]));
   const branchAdd = branchResult.rows?.some(row => Number(row[0]) === 1) || false;
   const branchView = branchResult.rows?.some(row => Number(row[1]) === 1) || false;
   const privileges = new Map((privilegeResult.rows || []).map(([apType, add, view]) => [
@@ -379,12 +389,12 @@ async function getPurchaseAccess(connection, session) {
   ]));
   return {
     request: {
-      view: branchView && (privileges.get(1)?.view || false),
-      add: branchAdd && (privileges.get(1)?.add || false),
+      view: branchView && (privileges.get(1)?.view || false) && (screens.get(125)?.view || false),
+      add: branchAdd && (privileges.get(1)?.add || false) && (screens.get(125)?.add || false),
     },
     order: {
-      view: branchView && (privileges.get(2)?.view || false),
-      add: branchAdd && (privileges.get(2)?.add || false),
+      view: branchView && (privileges.get(2)?.view || false) && (screens.get(126)?.view || false),
+      add: branchAdd && (privileges.get(2)?.add || false) && (screens.get(126)?.add || false),
     },
   };
 }
