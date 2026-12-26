@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ACCESS_DENIED_EVENT, api, AUTH_INVALID_EVENT, checkServerHealth, getConnectionSettings, isConnectionConfigured, setConnectionSettings, setAuthState, clearAuthState, getAuthSession, type ConnectionSettings, type HealthCheckResult } from './api';
-import { ArrowLeft, ArrowRight, Bell, Boxes, ChevronDown, CircleHelp, ClipboardList, FileText, Globe2, LogOut, MoreHorizontal, PackageSearch, Plus, RefreshCw, Search, Settings2, ShieldCheck, Sparkles, X, LayoutGrid } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Boxes, ClipboardList, FileText, Globe2, LogOut, MoreHorizontal, PackageSearch, Plus, RefreshCw, Search, Settings2, ShieldCheck, Sparkles, X, LayoutGrid } from 'lucide-react';
 import PurchasingDocumentForm, { type CreatedDocument } from './PurchasingDocumentForm';
 import PurchasingSettings from './PurchasingSettings';
 import { loadPurchasingPreferences, savePurchasingPreferences, type PurchasingPreferences } from './purchasing-preferences';
@@ -427,18 +427,16 @@ export default function App() {
           </div>}
         </div>}
         <div className="rail-spacer" />
-        <button className={`rail-button ${activeScreen === 'settings' ? 'active' : ''}`} title={t('الإعدادات', 'Settings')} aria-label={t('الإعدادات', 'Settings')} onClick={() => setActiveScreen('settings')}><Settings2 size={19} /></button>
-        <button className="rail-button" title={t('مساعدة', 'Help')}><CircleHelp size={19} /></button>
         <div className="avatar">م</div>
       </aside>
 
       <main className="workspace">
         <header className="topbar">
-          <div className="crumb"><span>{t('منظومة الأعمال', 'Business suite')}</span><ChevronDown size={14} /><b>{t('المشتريات', 'Purchasing')}</b></div>
+          <div className="crumb"><b>{activeScreen === 'dashboard' ? t('الرئيسية', 'Home') : activeScreen === 'settings' ? t('الإعدادات', 'Settings') : currentLabel}</b></div>
           <div className="top-actions">
             <span className="company-label">{session.year} · {session.brn_no}</span>
-            <button className="icon-button" title={t('الإشعارات', 'Notifications')}><Bell size={17} /></button>
             <button className="lang-button" onClick={() => void changeLanguage()}><Globe2 size={15} />{isArabic ? 'EN' : 'عربي'}</button>
+            <button type="button" className="icon-button" title={t('الإعدادات', 'Settings')} aria-label={t('الإعدادات', 'Settings')} onClick={() => { setActiveScreen('settings'); setCreateMenuOpen(false); }}><Settings2 size={17} /></button>
             <button className="icon-button" onClick={signOut} title={t('تسجيل الخروج', 'Sign out')}><LogOut size={17} /></button>
           </div>
         </header>
