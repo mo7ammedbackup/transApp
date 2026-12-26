@@ -121,6 +121,7 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
   const [quickOpen, setQuickOpen] = useState(false);
   const [flashLineId, setFlashLineId] = useState<number | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const edited = useRef(false);
   const [pending, setPendingState] = useState<PendingScan | null>(null);
   const pendingRef = useRef<PendingScan | null>(null);
   // Latest scan handler and a queue, so that back-to-back scans never work on stale data.
@@ -580,6 +581,12 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [scannerOpen]);
 
+  // Closing loses the entries, so ask first when anything was entered.
+  function requestClose() {
+    if ((edited.current || lines.length) && !window.confirm(t('لم يتم حفظ المستند. هل تريد الخروج وفقدان البيانات المدخلة؟', 'This document is not saved. Leave and lose what you entered?'))) return;
+    onClose();
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFormError('');
@@ -658,11 +665,11 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
   const dateLabel = isRequest ? t('تاريخ الطلب', 'Request date') : t('تاريخ الأمر', 'Order date');
 
   return (
-    <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !submitting && !scannerOpen) onClose(); }}>
-      <section className="lookup-modal create-order-dialog" role="dialog" aria-modal="true" aria-labelledby="create-document-title">
+    <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !submitting && !scannerOpen) requestClose(); }}>
+      <section className="lookup-modal create-order-dialog" role="dialog" aria-modal="true" aria-labelledby="create-document-title" onChangeCapture={() => { edited.current = true; }}>
         <div className="modal-heading">
           <div><span className="eyebrow"><span className="eyebrow-line" />{t('المشتريات', 'PURCHASING')}</span><h2 id="create-document-title">{t(`إنشاء ${title}`, `Create ${title.toLowerCase()}`)}</h2></div>
-          <button type="button" className="icon-button" onClick={onClose} disabled={submitting || scannerOpen} aria-label={t('إغلاق', 'Close')}><X size={18} /></button>
+          <button type="button" className="icon-button" onClick={requestClose} disabled={submitting || scannerOpen} aria-label={t('إغلاق', 'Close')}><X size={18} /></button>
         </div>
         {lookupBusy && <div className="po-form-status">{t('جارٍ تحميل القوائم من Oracle…', 'Loading Oracle lookups…')}</div>}
         {lookupError && <div className="login-error" role="alert">{lookupError}</div>}
@@ -741,7 +748,7 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
             </div>
             <div className="po-total"><span>{t('الإجمالي التقديري', 'Estimated total')}</span><strong>{total.toLocaleString()} {currency}</strong></div>
             {formError && <div className="login-error" role="alert">{formError}</div>}
-            {saveBlocked && <div className="login-error" role="alert">{isArabic ? 'أُلغيت صلاحية الإضافة. بياناتك ما زالت ظاهرة، لكن لا يمكن حفظها.' : 'Add permission was revoked. Your entries are still shown but cannot be saved.'}</div>}<div className="po-form-actions"><button type="button" className="secondary-button" onClick={onClose} disabled={submitting || scannerOpen}>{t('إلغاء', 'Cancel')}</button><button type="submit" className="primary-button" disabled={saveBlocked || submitting || lookupBusy || settingsBusy || !settingsReady || !activities.length || ((costCenterHeaderRequired || costCenterLineRequired) && !costCenters.length) || ((projectHeaderRequired || projectLineRequired) && !projects.length) || (!isRequest && vatRequired && !taxes.length) || !types.length || !currencies.length || !warehouses.length}>{submitting ? t('جارٍ الإرسال…', 'Submitting…') : isRequest ? t('حفظ طلب الشراء', 'Save purchase request') : t('حفظ وإرسال للاعتماد', 'Save and submit for approval')}</button></div>
+            {saveBlocked && <div className="login-error" role="alert">{isArabic ? 'أُلغيت صلاحية الإضافة. بياناتك ما زالت ظاهرة، لكن لا يمكن حفظها.' : 'Add permission was revoked. Your entries are still shown but cannot be saved.'}</div>}<div className="po-form-actions"><button type="button" className="secondary-button" onClick={requestClose} disabled={submitting || scannerOpen}>{t('إلغاء', 'Cancel')}</button><button type="submit" className="primary-button" disabled={saveBlocked || submitting || lookupBusy || settingsBusy || !settingsReady || !activities.length || ((costCenterHeaderRequired || costCenterLineRequired) && !costCenters.length) || ((projectHeaderRequired || projectLineRequired) && !projects.length) || (!isRequest && vatRequired && !taxes.length) || !types.length || !currencies.length || !warehouses.length}>{submitting ? t('جارٍ الإرسال…', 'Submitting…') : isRequest ? t('حفظ طلب الشراء', 'Save purchase request') : t('حفظ وإرسال للاعتماد', 'Save and submit for approval')}</button></div>
           </form>
         )}
       </section>
