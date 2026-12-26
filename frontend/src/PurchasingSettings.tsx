@@ -77,7 +77,7 @@ export default function PurchasingSettings({ isArabic, preferences, onSave, onBa
           <h1 id="settings-title">{t('إعدادات المشتريات', 'Purchasing settings')}</h1>
           <p>{t('تُحفظ هذه التفضيلات على هذا الجهاز وتُستخدم عند إنشاء مستند جديد.', 'These preferences are saved on this device and applied to new documents.')}</p>
         </div>
-        <button className="secondary-button" onClick={onBack}><ArrowRight size={15} />{t('العودة للمشتريات', 'Back to purchasing')}</button>
+        <button className="secondary-button" onClick={onBack}><ArrowRight size={15} />{t('العودة للرئيسية', 'Back to home')}</button>
       </div>
       {loading && <div className="po-form-status">{t('جارٍ تحميل القيم المتاحة من Oracle…', 'Loading available Oracle values…')}</div>}
       {error && <div className="login-error" role="alert">{error}</div>}
@@ -88,7 +88,7 @@ export default function PurchasingSettings({ isArabic, preferences, onSave, onBa
         </label>
         <label className="settings-toggle">
           <input type="checkbox" checked={values.pauseAtQuantityAndPrice} onChange={event => update('pauseAtQuantityAndPrice', event.target.checked)} />
-          <span><b>{t('التوقف عند الكمية والسعر', 'Pause at quantity and price')}</b><small>{t('بعد قراءة الباركود، ينتقل التركيز إلى الكمية والسعر. وبعد تعديلهما والانتظار بضع ثوانٍ يعود إلى حقل قراءة الباركود أو يعيد فتح الكاميرا.', 'After a barcode scan, focus moves to quantity and price. A few seconds after editing, focus returns to barcode entry or the camera reopens.')}</small></span>
+          <span><b>{t('التوقف عند الكمية والسعر', 'Pause at quantity and price')}</b><small>{t('للقارئ الخارجي: بعد القراءة ينتقل التركيز إلى الكمية والسعر، ثم يعود إلى حقل الباركود بعد مدة التوقف.', 'For external readers: after a scan, focus moves to quantity and price, then returns to barcode entry after the pause.')}</small></span>
         </label>
         <label className="settings-toggle">
           <input type="checkbox" checked={values.autoResumeScan} onChange={event => update('autoResumeScan', event.target.checked)} />
