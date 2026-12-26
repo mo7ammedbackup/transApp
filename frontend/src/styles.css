@@ -366,3 +366,10 @@ tbody tr:hover, tbody tr.selected-row { background: var(--surface-alt); }
 .scan-card-grid input, .scan-card-grid select { min-width: 0; min-height: 36px; font-size: 16px; }
 .scan-card-total { display: flex; justify-content: space-between; margin-top: 8px; }
 .scan-card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.dashboard { --space: 12px; max-width: 720px; }
+.dashboard h1 { margin: 0 0 var(--space); }
+.dashboard-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space); }
+.dashboard-tile { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); overflow: hidden; }
+.dashboard-open { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: var(--space); min-height: 112px; padding: var(--space); border: 0; background: none; color: var(--spruce); font: inherit; font-size: 15px; font-weight: 700; text-align: start; cursor: pointer; }
+.dashboard-new { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; border: 0; background: var(--spruce); color: var(--on-dark); font: inherit; font-size: 13px; cursor: pointer; }
+.dashboard button:focus-visible { outline: 3px solid var(--tomato); outline-offset: -3px; }

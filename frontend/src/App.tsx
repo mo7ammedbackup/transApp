@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ACCESS_DENIED_EVENT, api, AUTH_INVALID_EVENT, checkServerHealth, getConnectionSettings, isConnectionConfigured, setConnectionSettings, setAuthState, clearAuthState, getAuthSession, type ConnectionSettings, type HealthCheckResult } from './api';
-import { ArrowLeft, ArrowRight, Bell, Boxes, ChevronDown, CircleHelp, ClipboardList, FileText, Globe2, LogOut, MoreHorizontal, PackageSearch, Plus, RefreshCw, Search, Settings2, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bell, Boxes, ChevronDown, CircleHelp, ClipboardList, FileText, Globe2, LogOut, MoreHorizontal, PackageSearch, Plus, RefreshCw, Search, Settings2, ShieldCheck, Sparkles, X, LayoutGrid } from 'lucide-react';
 import PurchasingDocumentForm, { type CreatedDocument } from './PurchasingDocumentForm';
 import PurchasingSettings from './PurchasingSettings';
 import { loadPurchasingPreferences, savePurchasingPreferences, type PurchasingPreferences } from './purchasing-preferences';
@@ -146,7 +146,7 @@ export default function App() {
   const [purchaseAccess, setPurchaseAccess] = useState<PurchaseAccess | null>(null);
   const [documentMode, setDocumentMode] = useState<'request' | 'order'>('order');
   const [preferences, setPreferences] = useState<PurchasingPreferences>(loadPurchasingPreferences);
-  const [activeScreen, setActiveScreen] = useState<'purchasing' | 'settings'>(() => isConnectionConfigured() ? 'purchasing' : 'settings');
+  const [activeScreen, setActiveScreen] = useState<'dashboard' | 'purchasing' | 'settings'>(() => isConnectionConfigured() ? 'dashboard' : 'settings');
   const [selected, setSelected] = useState<PurchaseDocument | null>(null);
   const [lines, setLines] = useState<PurchaseLine[]>([]);
   const [query, setQuery] = useState('');
@@ -277,6 +277,7 @@ export default function App() {
       if (!result.token || !result.session) throw new Error('لم يتم إنشاء الجلسة');
       await setAuthState(result.token, result.session);
       setSession(result.session as Session);
+      setActiveScreen('dashboard');
       setLanguage(Number(form.get('language')) as 1 | 2);
 
       localStorage.setItem(REMEMBERED_LOGIN_KEY, JSON.stringify({
@@ -397,12 +398,27 @@ export default function App() {
     setCreateMenuOpen(false);
   }
 
+  function openRegister(kind: 'request' | 'order') {
+    setDocumentMode(kind);
+    setSelected(null);
+    setLines([]);
+    setCreateMenuOpen(false);
+    setActiveScreen('purchasing');
+  }
+
+  // Only the screens this user may view or add to are listed.
+  const screens = [
+    { kind: 'request' as const, label: t('طلبات الشراء', 'Purchase requests'), create: t('طلب جديد', 'New request'), Icon: ClipboardList, view: canViewRequest, add: canAddRequest },
+    { kind: 'order' as const, label: t('أوامر الشراء', 'Purchase orders'), create: t('أمر جديد', 'New order'), Icon: FileText, view: canViewOrder, add: canAddOrder },
+  ].filter(screen => screen.view || screen.add);
+
   return (
     <div className="app-shell">
       <aside className="rail" aria-label={t('التنقل الرئيسي', 'Main navigation')}>
         <div className="brand-mark"><span>ن</span></div>
-        {canViewRequest && <button className={`rail-button ${documentMode === 'request' ? 'active' : ''}`} title={t('طلبات الشراء', 'Purchase requests')} onClick={() => { setDocumentMode('request'); setSelected(null); setLines([]); setCreateMenuOpen(false); }}><ClipboardList size={19} /></button>}
-        {canViewOrder && <button className={`rail-button ${documentMode === 'order' ? 'active' : ''}`} title={t('أوامر الشراء', 'Purchase orders')} onClick={() => { setDocumentMode('order'); setSelected(null); setLines([]); setCreateMenuOpen(false); }}><FileText size={19} /></button>}
+        <button type="button" className={`rail-button ${activeScreen === 'dashboard' ? 'active' : ''}`} title={t('الرئيسية', 'Home')} aria-label={t('الرئيسية', 'Home')} onClick={() => { setActiveScreen('dashboard'); setCreateMenuOpen(false); }}><LayoutGrid size={19} /></button>
+        {canViewRequest && <button className={`rail-button ${activeScreen === 'purchasing' && documentMode === 'request' ? 'active' : ''}`} title={t('طلبات الشراء', 'Purchase requests')} onClick={() => openRegister('request')}><ClipboardList size={19} /></button>}
+        {canViewOrder && <button className={`rail-button ${activeScreen === 'purchasing' && documentMode === 'order' ? 'active' : ''}`} title={t('أوامر الشراء', 'Purchase orders')} onClick={() => openRegister('order')}><FileText size={19} /></button>}
         {(canAddRequest || canAddOrder) && <div className="rail-menu-anchor">
           <button type="button" className={`rail-button ${createMenuOpen ? 'active' : ''}`} title={t('إنشاء مستند', 'Create document')} aria-label={t('إنشاء مستند', 'Create document')} aria-expanded={createMenuOpen} aria-haspopup="menu" onClick={() => setCreateMenuOpen(value => !value)}><Plus size={19} /></button>
           {createMenuOpen && <div className="rail-document-menu" role="menu" aria-label={t('اختيار نوع المستند', 'Choose document type')}>
@@ -437,9 +453,20 @@ export default function App() {
                 savePurchasingPreferences(next);
                 setPreferences(next);
               }}
-              onBack={() => setActiveScreen('purchasing')}
+              onBack={() => setActiveScreen('dashboard')}
             />
-          </div> : <>
+          </div> : activeScreen === 'dashboard' ? <section className="dashboard">
+            <h1>{t('الرئيسية', 'Home')}</h1>
+            {notice && <div className="notice" role="status"><span>{notice}</span><button onClick={() => setNotice('')} aria-label={t('إغلاق', 'Dismiss')}><X size={15} /></button></div>}
+            {!purchaseAccess && <p>{t('جارٍ تحميل الصلاحيات…', 'Loading your permissions…')}</p>}
+            {purchaseAccess && !screens.length && <div className="login-error" role="alert">{t('لا توجد شاشات مسموحة لك في هذا الفرع. راجع مدير النظام.', 'No screens are allowed for you in this branch. Contact your administrator.')}</div>}
+            <div className="dashboard-grid">
+              {screens.map(({ kind, label, create, Icon, view, add }) => <article className="dashboard-tile" key={kind}>
+                <button type="button" className="dashboard-open" onClick={() => view ? openRegister(kind) : startDocumentCreation(kind)}><Icon size={28} /><span>{label}</span></button>
+                {add && <button type="button" className="dashboard-new" onClick={() => startDocumentCreation(kind)}><Plus size={16} />{create}</button>}
+              </article>)}
+            </div>
+          </section> : <>
           <div className="page-heading">
             <div>
               <div className="eyebrow"><span className="eyebrow-line" />{t('إدارة المشتريات', 'PURCHASING OPERATIONS')}</div>
