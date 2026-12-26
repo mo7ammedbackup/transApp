@@ -135,7 +135,7 @@ export default function BarcodeScannerModal({ paused, children, pauseSeconds, au
 
   return (
     <div className="modal-backdrop scanner-backdrop">
-      <section className="lookup-modal scanner-dialog" role="dialog" aria-modal="true" aria-labelledby="scanner-title">
+      <section className={`lookup-modal scanner-dialog ${children ? 'has-card' : ''}`} role="dialog" aria-modal="true" aria-labelledby="scanner-title">
         <header className="modal-heading scanner-heading">
           <div><span className="eyebrow"><span className="eyebrow-line" />{t('إدخال الصنف', 'ITEM ENTRY')}</span><h2 id="scanner-title">{t('قارئ الباركود', 'Barcode scanner')}</h2></div>
           <button type="button" className="secondary-button scanner-close" onClick={onClose}><X size={15} />{t('إغلاق الكاميرا', 'Close camera')}</button>

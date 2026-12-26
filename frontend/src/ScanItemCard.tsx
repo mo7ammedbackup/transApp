@@ -38,6 +38,7 @@ export default function ScanItemCard(props: Props) {
   );
   return (
     <div className="scan-card">
+      <div className="scan-card-body">
       <div className="scan-card-title"><b>{props.name}</b><small>{props.code} · {props.barcode}</small></div>
       <div className="scan-card-grid">
         <label>{t('الوحدة', 'Unit')}<select value={draft.unit} onFocus={() => onEdit({})} onChange={event => onEdit({ unit: event.target.value })}>
@@ -50,6 +51,7 @@ export default function ScanItemCard(props: Props) {
         {props.costCenters && select(t('مركز التكلفة', 'Cost center'), 'costCenterCode', props.costCenters)}
         {props.projects && select(t('المشروع', 'Project'), 'projectNo', props.projects)}
         {props.requiresExpiry && <label>{t('تاريخ الانتهاء', 'Expiry date')}<input type="date" min={props.minExpiry} value={draft.expireDate} onFocus={() => onEdit({})} onChange={event => onEdit({ expireDate: event.target.value })} /></label>}
+      </div>
       </div>
       <div className="scan-card-total"><span>{t('الإجمالي', 'Total')}</span><strong>{total.toLocaleString()}</strong></div>
       {props.closing && <p role="alert">{t('يوجد صنف لم يُعتمد. هل تعتمده أم تلغيه قبل إغلاق الكاميرا؟', 'An item is still pending. Add or discard it before closing?')}</p>}
