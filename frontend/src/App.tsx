@@ -153,14 +153,12 @@ export default function App() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
-  const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const isArabic = language === 1;
   const t = (ar: string, en: string) => isArabic ? ar : en;
 
   function clearSessionView(message = '') {
     setSession(null);
     setCreateOpen(false);
-    setCreateMenuOpen(false);
     setDocuments([]);
     setSummary(emptySummary);
     setPurchaseAccess(null);
@@ -192,7 +190,6 @@ export default function App() {
         const access = (await api<PurchaseAccess>('/purchasing/access')).data[0];
         if (!active || !access) return;
         setPurchaseAccess(access);
-        setCreateMenuOpen(false);
         if (!access[documentMode].view) {
           setDocuments([]);
           setSummary(emptySummary);
@@ -336,6 +333,7 @@ export default function App() {
   async function selectDocument(row: PurchaseDocument) {
     setSelected(row);
     setLines([]);
+    window.setTimeout(() => document.querySelector('.detail-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
     try {
       const endpoint = row.kind === 'request' ? 'requests' : 'orders';
       const result = await api<PurchaseLine>(`/purchasing/${endpoint}/${row.SER}/details`);
@@ -395,14 +393,12 @@ export default function App() {
     setLines([]);
     setActiveScreen('purchasing');
     setCreateOpen(true);
-    setCreateMenuOpen(false);
   }
 
   function openRegister(kind: 'request' | 'order') {
     setDocumentMode(kind);
     setSelected(null);
     setLines([]);
-    setCreateMenuOpen(false);
     setActiveScreen('purchasing');
   }
 
@@ -414,29 +410,18 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <aside className="rail" aria-label={t('التنقل الرئيسي', 'Main navigation')}>
-        <div className="brand-mark"><span>ن</span></div>
-        <button type="button" className={`rail-button ${activeScreen === 'dashboard' ? 'active' : ''}`} title={t('الرئيسية', 'Home')} aria-label={t('الرئيسية', 'Home')} onClick={() => { setActiveScreen('dashboard'); setCreateMenuOpen(false); }}><LayoutGrid size={19} /></button>
-        {canViewRequest && <button className={`rail-button ${activeScreen === 'purchasing' && documentMode === 'request' ? 'active' : ''}`} title={t('طلبات الشراء', 'Purchase requests')} onClick={() => openRegister('request')}><ClipboardList size={19} /></button>}
-        {canViewOrder && <button className={`rail-button ${activeScreen === 'purchasing' && documentMode === 'order' ? 'active' : ''}`} title={t('أوامر الشراء', 'Purchase orders')} onClick={() => openRegister('order')}><FileText size={19} /></button>}
-        {(canAddRequest || canAddOrder) && <div className="rail-menu-anchor">
-          <button type="button" className={`rail-button ${createMenuOpen ? 'active' : ''}`} title={t('إنشاء مستند', 'Create document')} aria-label={t('إنشاء مستند', 'Create document')} aria-expanded={createMenuOpen} aria-haspopup="menu" onClick={() => setCreateMenuOpen(value => !value)}><Plus size={19} /></button>
-          {createMenuOpen && <div className="rail-document-menu" role="menu" aria-label={t('اختيار نوع المستند', 'Choose document type')}>
-            {canAddRequest && <button type="button" role="menuitem" onClick={() => startDocumentCreation('request')}><ClipboardList size={16} />{t('إنشاء طلب شراء', 'Create purchase request')}</button>}
-            {canAddOrder && <button type="button" role="menuitem" onClick={() => startDocumentCreation('order')}><FileText size={16} />{t('إنشاء أمر شراء', 'Create purchase order')}</button>}
-          </div>}
-        </div>}
-        <div className="rail-spacer" />
-        <div className="avatar">م</div>
-      </aside>
-
       <main className="workspace">
         <header className="topbar">
-          <div className="crumb"><b>{activeScreen === 'dashboard' ? t('الرئيسية', 'Home') : activeScreen === 'settings' ? t('الإعدادات', 'Settings') : currentLabel}</b></div>
+          <div className="crumb">
+            {activeScreen === 'dashboard'
+              ? <div className="brand-mark" aria-hidden="true"><span>ن</span></div>
+              : <button type="button" className="home-button" onClick={() => setActiveScreen('dashboard')}><LayoutGrid size={17} />{t('الرئيسية', 'Home')}</button>}
+            <b>{activeScreen === 'dashboard' ? t('الرئيسية', 'Home') : activeScreen === 'settings' ? t('الإعدادات', 'Settings') : currentLabel}</b>
+          </div>
           <div className="top-actions">
             <span className="company-label">{session.year} · {session.brn_no}</span>
             <button className="lang-button" onClick={() => void changeLanguage()}><Globe2 size={15} />{isArabic ? 'EN' : 'عربي'}</button>
-            <button type="button" className="icon-button" title={t('الإعدادات', 'Settings')} aria-label={t('الإعدادات', 'Settings')} onClick={() => { setActiveScreen('settings'); setCreateMenuOpen(false); }}><Settings2 size={17} /></button>
+            <button type="button" className="icon-button" title={t('الإعدادات', 'Settings')} aria-label={t('الإعدادات', 'Settings')} onClick={() => setActiveScreen('settings')}><Settings2 size={17} /></button>
             <button className="icon-button" onClick={signOut} title={t('تسجيل الخروج', 'Sign out')}><LogOut size={17} /></button>
           </div>
         </header>
@@ -465,6 +450,9 @@ export default function App() {
               </article>)}
             </div>
           </section> : <>
+          {screens.filter(screen => screen.view).length > 1 && <nav className="screen-tabs" aria-label={t('شاشات المشتريات', 'Purchasing screens')}>
+            {screens.filter(screen => screen.view).map(({ kind, label, Icon }) => <button type="button" key={kind} aria-current={documentMode === kind ? 'page' : undefined} onClick={() => openRegister(kind)}><Icon size={16} />{label}</button>)}
+          </nav>}
           <div className="page-heading">
             <div>
               <div className="eyebrow"><span className="eyebrow-line" />{t('إدارة المشتريات', 'PURCHASING OPERATIONS')}</div>
@@ -472,6 +460,7 @@ export default function App() {
               <p>{documentMode === 'request' ? t('استعرض طلبات الشراء وبنودها من مخطط Oracle النشط.', 'Browse purchase requests and their lines in the active Oracle schema.') : t('استعرض أوامر الشراء وبنودها من مخطط Oracle النشط.', 'Browse purchase orders and their lines in the active Oracle schema.')}</p>
             </div>
             <div className="page-heading-actions">
+              {canAddCurrent && <button type="button" className="new-button" onClick={() => startDocumentCreation(documentMode)}><Plus size={16} />{documentMode === 'request' ? t('طلب جديد', 'New request') : t('أمر جديد', 'New order')}</button>}
               {(documentMode === 'request' ? canViewRequest : canViewOrder) && <button className="icon-button" title={t('تحديث القائمة', 'Refresh list')} onClick={() => void refreshDocuments()} disabled={busy}><RefreshCw size={17} /></button>}
             </div>
           </div>
