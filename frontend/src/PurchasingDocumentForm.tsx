@@ -62,6 +62,7 @@ type Props = {
   onCreated: (document: CreatedDocument) => Promise<void>;
 };
 type LookupSettings = {
+  activityRequired: boolean;
   warehouseMode: number;
   vatRequired: boolean;
   costCenterHeaderRequired: boolean;
@@ -106,6 +107,7 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
   const [projectHeaderRequired, setProjectHeaderRequired] = useState(false);
   const [projectLineRequired, setProjectLineRequired] = useState(false);
   const [settingsReady, setSettingsReady] = useState(false);
+  const [activityRequired, setActivityRequired] = useState(true);
   const [supplierOptions, setSupplierOptions] = useState<Lookup[]>([]);
   const [supplier, setSupplier] = useState<Lookup | null>(null);
   const [supplierSearch, setSupplierSearch] = useState('');
@@ -243,6 +245,7 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
         setCostCenterLineRequired(settings.costCenterLineRequired);
         setProjectHeaderRequired(settings.projectHeaderRequired);
         setProjectLineRequired(settings.projectLineRequired);
+        setActivityRequired(settings.activityRequired !== false);
         setSettingsReady(true);
       })
       .catch(error => { if (active) setLookupError(error instanceof Error ? error.message : t('تعذر تحميل إعدادات Oracle', 'Could not load Oracle settings')); })
@@ -591,7 +594,7 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
     event.preventDefault();
     setFormError('');
     if (saveBlocked) return;
-    if (!documentActivityNo) { setFormError(t('اختر النشاط المناسب للمستند', 'Select the document activity')); return; }
+    if (activityRequired && !documentActivityNo) { setFormError(t('اختر النشاط المناسب للمستند', 'Select the document activity')); return; }
     if (!isRequest && !supplier) { setFormError(t('اختر المورد من نتائج البحث أولاً', 'Select a supplier from the search results')); return; }
     if (costCenterHeaderRequired && !costCenter) { setFormError(t('اختر مركز التكلفة', 'Select a cost center')); return; }
     if (projectHeaderRequired && !projectNo) { setFormError(t('اختر المشروع', 'Select a project')); return; }
@@ -624,7 +627,7 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
     try {
       const payload = {
         type: Number(documentType),
-        activity_no: documentActivityNo,
+        activity_no: activityRequired ? documentActivityNo : activityNo,
         date: documentDate,
         supplier_code: supplier?.code,
         currency,
@@ -673,7 +676,7 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
         </div>
         {lookupBusy && <div className="po-form-status">{t('جارٍ تحميل القوائم من Oracle…', 'Loading Oracle lookups…')}</div>}
         {lookupError && <div className="login-error" role="alert">{lookupError}</div>}
-        {!lookupBusy && !activities.length && <div className="login-error" role="alert">{t('لا توجد أنشطة فعّالة متاحة للمستخدم؛ لا يمكن الحفظ.', 'No active activities are available to this user; saving is disabled.')}</div>}
+        {activityRequired && !lookupBusy && !settingsBusy && !activities.length && <div className="login-error" role="alert">{t('لا توجد أنشطة فعّالة متاحة للمستخدم؛ لا يمكن الحفظ.', 'No active activities are available to this user; saving is disabled.')}</div>}
         {!lookupBusy && !settingsBusy && (costCenterHeaderRequired || costCenterLineRequired) && !costCenters.length && <div className="login-error" role="alert">{t('مركز التكلفة إلزامي، لكن لا توجد مراكز متاحة للمستخدم؛ لا يمكن الحفظ.', 'A cost center is required, but no available centers were returned; saving is disabled.')}</div>}
         {!lookupBusy && !settingsBusy && (projectHeaderRequired || projectLineRequired) && !projects.length && <div className="login-error" role="alert">{t('المشروع إلزامي، لكن لا توجد مشاريع متاحة للمستخدم؛ لا يمكن الحفظ.', 'A project is required, but no available projects were returned; saving is disabled.')}</div>}
         {!lookupBusy && !settingsBusy && !isRequest && vatRequired && !taxes.length && <div className="login-error" role="alert">{t('الضريبة مفعلة لهذا التاريخ، لكن لا توجد طريقة ضريبة متاحة؛ لا يمكن الحفظ.', 'VAT is enabled for this date, but no tax type is available; saving is disabled.')}</div>}
@@ -681,7 +684,7 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
           <form className="po-form" onSubmit={submit}>
             <div className="po-form-grid">
               <label>{t('نوع المستند', 'Document type')}<select required value={documentType} onChange={event => setDocumentType(event.target.value)}><option value="">{t('اختر النوع', 'Select a type')}</option>{types.map(option => <option key={String(option.code)} value={option.code}>{option.code} · {option.name}</option>)}</select></label>
-              <label>{t('النشاط', 'Activity')}<select required value={documentActivityNo} onChange={event => setDocumentActivityNo(event.target.value)}><option value="">{t('اختر النشاط', 'Select activity')}</option>{activities.map(option => <option key={String(option.code)} value={option.code}>{option.code} · {option.name}</option>)}</select></label>
+              {activityRequired && <label>{t('النشاط', 'Activity')}<select required value={documentActivityNo} onChange={event => setDocumentActivityNo(event.target.value)}><option value="">{t('اختر النشاط', 'Select activity')}</option>{activities.map(option => <option key={String(option.code)} value={option.code}>{option.code} · {option.name}</option>)}</select></label>}
               {!isRequest && <label>{t('نوع الشراء', 'Purchase type')}<input readOnly value={t('محلي', 'Local')} /></label>}
               {costCenterHeaderRequired && <label>{t('مركز التكلفة', 'Cost center')}<select required value={costCenter} onChange={event => setCostCenter(event.target.value)}><option value="">{t('اختر مركز التكلفة', 'Select a cost center')}</option>{costCenters.map(option => <option key={String(option.code)} value={option.code}>{option.code} · {option.name}</option>)}</select></label>}
               {projectHeaderRequired && <label>{t('المشروع', 'Project')}<select required value={projectNo} onChange={event => setProjectNo(event.target.value)}><option value="">{t('اختر المشروع', 'Select a project')}</option>{projects.map(option => <option key={String(option.code)} value={option.code}>{option.code} · {option.name}</option>)}</select></label>}
@@ -748,7 +751,7 @@ export default function PurchasingDocumentForm({ saveBlocked, mode, isArabic, ac
             </div>
             <div className="po-total"><span>{t('الإجمالي التقديري', 'Estimated total')}</span><strong>{total.toLocaleString()} {currency}</strong></div>
             {formError && <div className="login-error" role="alert">{formError}</div>}
-            {saveBlocked && <div className="login-error" role="alert">{isArabic ? 'أُلغيت صلاحية الإضافة. بياناتك ما زالت ظاهرة، لكن لا يمكن حفظها.' : 'Add permission was revoked. Your entries are still shown but cannot be saved.'}</div>}<div className="po-form-actions"><button type="button" className="secondary-button" onClick={requestClose} disabled={submitting || scannerOpen}>{t('إلغاء', 'Cancel')}</button><button type="submit" className="primary-button" disabled={saveBlocked || submitting || lookupBusy || settingsBusy || !settingsReady || !activities.length || ((costCenterHeaderRequired || costCenterLineRequired) && !costCenters.length) || ((projectHeaderRequired || projectLineRequired) && !projects.length) || (!isRequest && vatRequired && !taxes.length) || !types.length || !currencies.length || !warehouses.length}>{submitting ? t('جارٍ الإرسال…', 'Submitting…') : isRequest ? t('حفظ طلب الشراء', 'Save purchase request') : t('حفظ وإرسال للاعتماد', 'Save and submit for approval')}</button></div>
+            {saveBlocked && <div className="login-error" role="alert">{isArabic ? 'أُلغيت صلاحية الإضافة. بياناتك ما زالت ظاهرة، لكن لا يمكن حفظها.' : 'Add permission was revoked. Your entries are still shown but cannot be saved.'}</div>}<div className="po-form-actions"><button type="button" className="secondary-button" onClick={requestClose} disabled={submitting || scannerOpen}>{t('إلغاء', 'Cancel')}</button><button type="submit" className="primary-button" disabled={saveBlocked || submitting || lookupBusy || settingsBusy || !settingsReady || (activityRequired && !activities.length) || ((costCenterHeaderRequired || costCenterLineRequired) && !costCenters.length) || ((projectHeaderRequired || projectLineRequired) && !projects.length) || (!isRequest && vatRequired && !taxes.length) || !types.length || !currencies.length || !warehouses.length}>{submitting ? t('جارٍ الإرسال…', 'Submitting…') : isRequest ? t('حفظ طلب الشراء', 'Save purchase request') : t('حفظ وإرسال للاعتماد', 'Save and submit for approval')}</button></div>
           </form>
         )}
       </section>

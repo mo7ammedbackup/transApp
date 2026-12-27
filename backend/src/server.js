@@ -284,12 +284,12 @@ async function callOracleClob(connection, statement, binds) {
 async function getPurchaseSettings(connection, session, orderDate) {
   const warehouseResult = await connection.execute(
     `SELECT NVL(AP_WC_TYPE, 0), NVL(AP_CS_TYPE, 0), NVL(AP_PJ_TYPE, 0),
-            NVL(CC_AVAIL, 0), NVL(USE_PROJECTS, 0)
+            NVL(CC_AVAIL, 0), NVL(USE_PROJECTS, 0), NVL(AP_ACTV_TYPE, 0), NVL(USE_ACTVTY, 0)
        FROM IAS_PARA_AP CROSS JOIN IAS_PARA_GEN`,
     {},
     { maxRows: 1 },
   );
-  const [warehouseMode, costCenterMode, projectMode, costCenterAvailability, projectAvailability] =
+  const [warehouseMode, costCenterMode, projectMode, costCenterAvailability, projectAvailability, activityMode, activityAvailability] =
     (warehouseResult.rows?.[0] || []).map(Number);
   if (!Number.isSafeInteger(warehouseMode)) throw new Error('Oracle purchase-order warehouse configuration is unavailable');
 
@@ -328,6 +328,7 @@ async function getPurchaseSettings(connection, session, orderDate) {
   const costCenterRequired = [2, 3].includes(costCenterAvailability) && costCenterMode !== 0;
   const projectRequired = [2, 3].includes(projectAvailability) && projectMode !== 0;
   return [{
+    activityRequired: [2, 3].includes(activityAvailability) && activityMode !== 0,
     warehouseMode,
     vatRequired: vatRequired === 1,
     expirationRequired: expirationRequired === 1,
@@ -359,6 +360,23 @@ async function getPurchaseActivities(connection, session, action = 'add') {
     { userNo, languageNo: Number(session.lang_no) },
   );
   return result.rows?.map(([code, name]) => ({ code: String(code), name: String(name || code) })) || [];
+}
+
+// Same rule as cost centers and projects: Onyx requires an activity only when both parameters ask for it.
+async function isActivityRequired(connection) {
+  const result = await connection.execute(
+    'SELECT NVL(AP_ACTV_TYPE, 0), NVL(USE_ACTVTY, 0) FROM IAS_PARA_AP CROSS JOIN IAS_PARA_GEN',
+    {},
+    { maxRows: 1 },
+  );
+  const [mode, availability] = (result.rows?.[0] || []).map(Number);
+  return [2, 3].includes(availability) && mode !== 0;
+}
+
+async function canAddToActivity(connection, session) {
+  if (!(await isActivityRequired(connection))) return true;
+  const activities = await getPurchaseActivities(connection, session);
+  return activities.some(activity => activity.code === session.activity_no);
 }
 
 async function getPurchaseAccess(connection, session) {
@@ -826,7 +844,9 @@ app.get('/api/v1/purchasing/orders', async (req, res) => {
         userNo: Number(session.usr_no),
       };
       const filter = `h.BRN_YEAR = :year AND h.ACTV_NO = :activityNo AND h.BRN_NO = :branchNo AND h.CMP_NO = :companyCode
-        AND (:userNo = 1 OR EXISTS (
+        AND (:userNo = 1
+          OR NOT EXISTS (SELECT 1 FROM IAS_PARA_AP CROSS JOIN IAS_PARA_GEN WHERE NVL(AP_ACTV_TYPE, 0) <> 0 AND NVL(USE_ACTVTY, 0) IN (2, 3))
+          OR EXISTS (
           SELECT 1 FROM IAS_PRIV_ACTVTY a WHERE a.U_ID = :userNo AND a.ACTV_NO = h.ACTV_NO
             AND NVL(a.VIEW_FLAG, 0) = 1
         ))
@@ -918,7 +938,9 @@ app.get('/api/v1/purchasing/requests', async (req, res) => {
         userNo: Number(session.usr_no),
       };
       const filter = `h.BRN_YEAR = :year AND h.ACTV_NO = :activityNo AND h.BRN_NO = :branchNo AND h.CMP_NO = :companyCode
-        AND (:userNo = 1 OR EXISTS (
+        AND (:userNo = 1
+          OR NOT EXISTS (SELECT 1 FROM IAS_PARA_AP CROSS JOIN IAS_PARA_GEN WHERE NVL(AP_ACTV_TYPE, 0) <> 0 AND NVL(USE_ACTVTY, 0) IN (2, 3))
+          OR EXISTS (
           SELECT 1 FROM IAS_PRIV_ACTVTY a WHERE a.U_ID = :userNo AND a.ACTV_NO = h.ACTV_NO
             AND NVL(a.VIEW_FLAG, 0) = 1
         ))
@@ -1009,7 +1031,9 @@ app.get('/api/v1/purchasing/requests/:reqSer/details', async (req, res) => {
            FROM P_REQUEST_DETAIL d JOIN P_REQUEST h ON h.PR_SER = d.PR_SER
           WHERE d.PR_SER = :reqSer AND h.BRN_YEAR = :year AND h.ACTV_NO = :activityNo
             AND h.BRN_NO = :branchNo AND h.CMP_NO = :companyCode
-            AND (:userNo = 1 OR EXISTS (
+            AND (:userNo = 1
+          OR NOT EXISTS (SELECT 1 FROM IAS_PARA_AP CROSS JOIN IAS_PARA_GEN WHERE NVL(AP_ACTV_TYPE, 0) <> 0 AND NVL(USE_ACTVTY, 0) IN (2, 3))
+          OR EXISTS (
               SELECT 1 FROM IAS_PRIV_ACTVTY a WHERE a.U_ID = :userNo AND a.ACTV_NO = h.ACTV_NO
                 AND NVL(a.VIEW_FLAG, 0) = 1
             ))
@@ -1058,8 +1082,7 @@ app.post('/api/v1/purchasing/requests', async (req, res) => {
     const result = await withSchemaConnection(session.db_schema, async connection => {
       await requirePurchaseAccess(connection, requestSession, 'request', 'add');
       submissionStage = 'loading Oracle request lookups';
-      const activities = await getPurchaseActivities(connection, requestSession);
-      if (!activities.some(activity => activity.code === requestSession.activity_no)) {
+      if (!(await canAddToActivity(connection, requestSession))) {
         throw new OraclePackageError('النشاط المحدد غير متاح للمستخدم أو غير فعال');
       }
       const types = await getPurchaseLookup(connection, 'types', session, '', undefined, 'request');
@@ -1178,8 +1201,7 @@ app.post('/api/v1/purchasing/requests', async (req, res) => {
       // Re-check immediately before the irreversible Oracle package call.
       await assertOracleUserActive(connection, requestSession.usr_no);
       await requirePurchaseAccess(connection, requestSession, 'request', 'add');
-      const latestRequestActivities = await getPurchaseActivities(connection, requestSession);
-      if (!latestRequestActivities.some(activity => activity.code === requestSession.activity_no)) {
+      if (!(await canAddToActivity(connection, requestSession))) {
         throw new AccessDeniedError('تم إلغاء صلاحية النشاط قبل حفظ طلب الشراء');
       }
       const oracle = await getOracleDriver();
@@ -1239,8 +1261,7 @@ app.post('/api/v1/purchasing/orders', async (req, res) => {
     const result = await withSchemaConnection(session.db_schema, async connection => {
       await requirePurchaseAccess(connection, orderSession, 'order', 'add');
       submissionStage = 'loading Oracle lookups';
-      const activities = await getPurchaseActivities(connection, orderSession);
-      if (!activities.some(activity => activity.code === orderSession.activity_no)) {
+      if (!(await canAddToActivity(connection, orderSession))) {
         throw new OraclePackageError('النشاط المحدد غير متاح للمستخدم أو غير فعال');
       }
       const types = await getPurchaseLookup(connection, 'types', session, '', undefined, 'order');
@@ -1377,8 +1398,7 @@ app.post('/api/v1/purchasing/orders', async (req, res) => {
       // Re-check immediately before the irreversible Oracle package call.
       await assertOracleUserActive(connection, orderSession.usr_no);
       await requirePurchaseAccess(connection, orderSession, 'order', 'add');
-      const latestOrderActivities = await getPurchaseActivities(connection, orderSession);
-      if (!latestOrderActivities.some(activity => activity.code === orderSession.activity_no)) {
+      if (!(await canAddToActivity(connection, orderSession))) {
         throw new AccessDeniedError('تم إلغاء صلاحية النشاط قبل حفظ أمر الشراء');
       }
       const oracle = await getOracleDriver();
@@ -1434,7 +1454,9 @@ app.get('/api/v1/purchasing/orders/:poSer/details', async (req, res) => {
          FROM P_ORDER_DETAIL d JOIN P_ORDER h ON h.PO_SER = d.PO_SER
          WHERE d.PO_SER = :poSer AND h.BRN_YEAR = :year AND h.ACTV_NO = :activityNo
            AND h.BRN_NO = :branchNo AND h.CMP_NO = :companyCode
-           AND (:userNo = 1 OR EXISTS (
+           AND (:userNo = 1
+          OR NOT EXISTS (SELECT 1 FROM IAS_PARA_AP CROSS JOIN IAS_PARA_GEN WHERE NVL(AP_ACTV_TYPE, 0) <> 0 AND NVL(USE_ACTVTY, 0) IN (2, 3))
+          OR EXISTS (
              SELECT 1 FROM IAS_PRIV_ACTVTY a WHERE a.U_ID = :userNo AND a.ACTV_NO = h.ACTV_NO
                AND NVL(a.VIEW_FLAG, 0) = 1
            ))
