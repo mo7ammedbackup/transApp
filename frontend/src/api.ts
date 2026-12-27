@@ -7,7 +7,7 @@ export type Envelope<T> = {
     schema: string | null;
     page_no: number;
     page_size: number;
-    total_records: number;
+    total_records: number; matched_records?: number;
     metadata: unknown;
     summary: unknown;
   };

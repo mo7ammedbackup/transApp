@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-27 — Phase 4 register paging
+
+- The purchase registers load 25 documents per page and search on the server.
+- Requests slower than `SLOW_REQUEST_MS` (default 1000) are logged.
+- Known risk, accepted: permissions are checked just before the Oracle insert, not in the same locked transaction, so a revocation in that short window does not stop the save.
+
 ## 2026-12-18 — Phase 1 account-status enforcement
 
 - Oracle-backed protected requests now re-check `USER_R.INACTIVE`; disabled or missing users have their current JWT revoked and receive HTTP 401. Logout remains available if Oracle is unavailable.

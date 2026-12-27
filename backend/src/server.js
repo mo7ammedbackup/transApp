@@ -28,6 +28,18 @@ import {
 } from './oracle/purchasing.js';
 
 const app = express();
+
+// Log slow requests (method, path, status, duration) so that performance work starts from measurements.
+const slowRequestMs = Number(process.env.SLOW_REQUEST_MS || 1000);
+app.use((req, res, next) => {
+  const started = Date.now();
+  const path = req.path;
+  res.on('finish', () => {
+    const duration = Date.now() - started;
+    if (duration >= slowRequestMs) console.warn(`SLOW ${req.method} ${path} ${res.statusCode} ${duration}ms`);
+  });
+  next();
+});
 const port = Number(process.env.PORT || 4000);
 const host = process.env.HOST || '0.0.0.0';
 const secret = process.env.JWT_SECRET || (process.env.DEMO_MODE === 'false' ? '' : 'local-development-secret-change-me');
@@ -802,6 +814,7 @@ app.get('/api/v1/sales/documents/:docSer/details', (req, res) => send(req, res, 
 app.get('/api/v1/purchasing/orders', async (req, res) => {
   const { pageNo, pageSize } = paginate(req.query);
   const session = req.session;
+  const search = String(req.query.q || '').trim().slice(0, 60).toUpperCase();
   try {
     const data = await withSchemaConnection(session.db_schema, async connection => {
       await requirePurchaseAccess(connection, session, 'order', 'view');
@@ -831,7 +844,16 @@ app.get('/api/v1/purchasing/orders', async (req, res) => {
            FROM P_ORDER h WHERE ${filter}`,
         binds,
       );
-      const totals = await connection.execute(
+      const listFilter = search
+        ? `${filter} AND (UPPER(h.V_NAME) LIKE :search ESCAPE '!' OR UPPER(TO_CHAR(h.V_CODE)) LIKE :search ESCAPE '!' OR TO_CHAR(h.PO_NO) LIKE :search ESCAPE '!')`
+        : filter;
+      const listBinds = search ? { ...binds, search: `%${search.replace(/[!%_]/g, '!$&')}%` } : binds;
+      const matched = search
+        ? await connection.execute(`SELECT COUNT(*) FROM P_ORDER h WHERE ${listFilter}`, listBinds)
+        : null;
+      // The money summary converts every line, so it is only built for the first unfiltered page.
+      const withSummary = pageNo === 1 && !search;
+      const totals = withSummary ? await connection.execute(
         `SELECT IAS_GEN_PKG.GET_LOCAL_CUR,
                 SUM((NVL(d.I_QTY, 0) * NVL(d.I_PRICE, 0) - NVL(d.DIS_AMT, 0) + NVL(d.VAT_AMT, 0))
                     * CASE WHEN h.CUR_CODE = IAS_GEN_PKG.GET_LOCAL_CUR THEN 1
@@ -844,15 +866,15 @@ app.get('/api/v1/purchasing/orders', async (req, res) => {
            FROM P_ORDER h LEFT JOIN P_ORDER_DETAIL d ON d.PO_SER = h.PO_SER
           WHERE ${filter}`,
         binds,
-      );
+      ) : null;
       const result = await connection.execute(
         `SELECT h.PO_SER, h.PO_NO, h.PO_TYPE, TO_CHAR(h.PO_DATE, 'YYYY-MM-DD'), h.V_CODE, h.V_NAME, h.PO_DESC, h.CUR_CODE, h.APRV_DATE,
           h.CC_CODE, h.PJ_NO, h.PUR_TYPE,
           (SELECT NVL(SUM(NVL(d.I_QTY, 0) * NVL(d.I_PRICE, 0) - NVL(d.DIS_AMT, 0) + NVL(d.VAT_AMT, 0)), 0)
              FROM P_ORDER_DETAIL d WHERE d.PO_SER = h.PO_SER) AS PO_TOTAL
-         FROM P_ORDER h WHERE ${filter}
+         FROM P_ORDER h WHERE ${listFilter}
          ORDER BY h.PO_DATE DESC, h.PO_SER DESC OFFSET :offset ROWS FETCH NEXT :pageSize ROWS ONLY`,
-        { ...binds, offset: (pageNo - 1) * pageSize, pageSize },
+        { ...listBinds, offset: (pageNo - 1) * pageSize, pageSize },
       );
       const rows = result.rows?.map(([poSer, poNo, poType, poDate, vendorCode, vendorName, description, currency, approvedDate, costCenter, project, purchaseType, total]) => ({
         PO_SER: poSer, PO_NO: poNo, PO_TYPE: poType, PO_DATE: poDate, V_CODE: vendorCode,
@@ -862,16 +884,17 @@ app.get('/api/v1/purchasing/orders', async (req, res) => {
       return {
         rows,
         total: Number(count.rows?.[0]?.[0] || 0),
-        summary: {
+        matched: Number((matched || count).rows?.[0]?.[0] || 0),
+        summary: withSummary && {
           supplier_count: Number(count.rows?.[0]?.[1] || 0),
           pending_count: Number(count.rows?.[0]?.[2] || 0),
-          total_local: Number(totals.rows?.[0]?.[1] || 0),
-          local_currency: String(totals.rows?.[0]?.[0] || ''),
+          total_local: Number(totals?.rows?.[0]?.[1] || 0),
+          local_currency: String(totals?.rows?.[0]?.[0] || ''),
         },
       };
     });
     send(req, res, data.rows, {
-      page_no: pageNo, page_size: pageSize, total_records: data.total, summary: data.summary,
+      page_no: pageNo, page_size: pageSize, total_records: data.total, matched_records: data.matched, summary: data.summary || null,
     });
   } catch (error) {
     if (error instanceof AccessDeniedError) return res.status(403).json(failure(403, error.message, session.db_schema));
@@ -883,6 +906,7 @@ app.get('/api/v1/purchasing/orders', async (req, res) => {
 app.get('/api/v1/purchasing/requests', async (req, res) => {
   const { pageNo, pageSize } = paginate(req.query);
   const session = req.session;
+  const search = String(req.query.q || '').trim().slice(0, 60).toUpperCase();
   try {
     const data = await withSchemaConnection(session.db_schema, async connection => {
       await requirePurchaseAccess(connection, session, 'request', 'view');
@@ -912,7 +936,16 @@ app.get('/api/v1/purchasing/requests', async (req, res) => {
            FROM P_REQUEST h WHERE ${filter}`,
         binds,
       );
-      const totals = await connection.execute(
+      const listFilter = search
+        ? `${filter} AND (UPPER(h.V_NAME) LIKE :search ESCAPE '!' OR UPPER(TO_CHAR(h.V_CODE)) LIKE :search ESCAPE '!' OR TO_CHAR(h.PR_NO) LIKE :search ESCAPE '!')`
+        : filter;
+      const listBinds = search ? { ...binds, search: `%${search.replace(/[!%_]/g, '!$&')}%` } : binds;
+      const matched = search
+        ? await connection.execute(`SELECT COUNT(*) FROM P_REQUEST h WHERE ${listFilter}`, listBinds)
+        : null;
+      // The money summary converts every line, so it is only built for the first unfiltered page.
+      const withSummary = pageNo === 1 && !search;
+      const totals = withSummary ? await connection.execute(
         `SELECT IAS_GEN_PKG.GET_LOCAL_CUR,
                 SUM(NVL(d.I_QTY, 0) * NVL(d.I_PRICE, 0)
                     * CASE WHEN h.A_CY = IAS_GEN_PKG.GET_LOCAL_CUR THEN 1
@@ -925,15 +958,15 @@ app.get('/api/v1/purchasing/requests', async (req, res) => {
            FROM P_REQUEST h LEFT JOIN P_REQUEST_DETAIL d ON d.PR_SER = h.PR_SER
           WHERE ${filter}`,
         binds,
-      );
+      ) : null;
       const result = await connection.execute(
         `SELECT h.PR_SER, h.PR_NO, h.PR_TYPE, TO_CHAR(h.PR_DATE, 'YYYY-MM-DD'), h.V_CODE, h.V_NAME, h.PR_DESC, h.A_CY, h.APPROVED, h.W_CODE,
           h.CC_CODE, h.PJ_NO,
           (SELECT NVL(SUM(NVL(d.I_QTY, 0) * NVL(d.I_PRICE, 0)), 0)
              FROM P_REQUEST_DETAIL d WHERE d.PR_SER = h.PR_SER) AS PR_TOTAL
-         FROM P_REQUEST h WHERE ${filter}
+         FROM P_REQUEST h WHERE ${listFilter}
          ORDER BY h.PR_DATE DESC, h.PR_SER DESC OFFSET :offset ROWS FETCH NEXT :pageSize ROWS ONLY`,
-        { ...binds, offset: (pageNo - 1) * pageSize, pageSize },
+        { ...listBinds, offset: (pageNo - 1) * pageSize, pageSize },
       );
       const rows = result.rows?.map(([prSer, prNo, prType, prDate, vendorCode, vendorName, description, currency, approved, warehouse, costCenter, project, total]) => ({
         PR_SER: prSer, PR_NO: prNo, PR_TYPE: prType, PR_DATE: prDate, V_CODE: vendorCode,
@@ -943,16 +976,17 @@ app.get('/api/v1/purchasing/requests', async (req, res) => {
       return {
         rows,
         total: Number(count.rows?.[0]?.[0] || 0),
-        summary: {
+        matched: Number((matched || count).rows?.[0]?.[0] || 0),
+        summary: withSummary && {
           supplier_count: Number(count.rows?.[0]?.[1] || 0),
           pending_count: Number(count.rows?.[0]?.[2] || 0),
-          total_local: Number(totals.rows?.[0]?.[1] || 0),
-          local_currency: String(totals.rows?.[0]?.[0] || ''),
+          total_local: Number(totals?.rows?.[0]?.[1] || 0),
+          local_currency: String(totals?.rows?.[0]?.[0] || ''),
         },
       };
     });
     send(req, res, data.rows, {
-      page_no: pageNo, page_size: pageSize, total_records: data.total, summary: data.summary,
+      page_no: pageNo, page_size: pageSize, total_records: data.total, matched_records: data.matched, summary: data.summary || null,
     });
   } catch (error) {
     if (error instanceof AccessDeniedError) return res.status(403).json(failure(403, error.message, session.db_schema));

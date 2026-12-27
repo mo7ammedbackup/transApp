@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ACCESS_DENIED_EVENT, api, AUTH_INVALID_EVENT, checkServerHealth, getConnectionSettings, isConnectionConfigured, setConnectionSettings, setAuthState, clearAuthState, getAuthSession, type ConnectionSettings, type HealthCheckResult } from './api';
 import { ArrowLeft, ArrowRight, Boxes, ClipboardList, FileText, Globe2, LogOut, MoreHorizontal, PackageSearch, Plus, RefreshCw, Search, Settings2, ShieldCheck, Sparkles, X, LayoutGrid } from 'lucide-react';
 import PurchasingDocumentForm, { type CreatedDocument } from './PurchasingDocumentForm';
@@ -16,6 +16,7 @@ type PurchaseSummary = {
   total_local: number;
   local_currency: string;
 };
+const PAGE_SIZE = 25;
 const emptySummary: PurchaseSummary = { total_records: 0, pending_count: 0, supplier_count: 0, total_local: 0, local_currency: '' };
 const REMEMBERED_LOGIN_KEY = 'erp-login-context';
 
@@ -150,6 +151,10 @@ export default function App() {
   const [selected, setSelected] = useState<PurchaseDocument | null>(null);
   const [lines, setLines] = useState<PurchaseLine[]>([]);
   const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [matched, setMatched] = useState(0);
+  const listRequest = useRef(0);
+  const searchTimer = useRef(0);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -240,17 +245,8 @@ export default function App() {
             return;
           }
         }
-        const endpoint = targetMode === 'request' ? 'requests' : 'orders';
-        const result = await api<Record<string, unknown>>(`/purchasing/${endpoint}?page_no=1&page_size=100`);
-        if (!active) return;
-        setDocuments(normalizeDocuments(result.data, targetMode));
-        setSummary({
-          total_records: result.meta.total_records,
-          pending_count: Number((result.meta.summary as Partial<PurchaseSummary> | null)?.pending_count || 0),
-          supplier_count: Number((result.meta.summary as Partial<PurchaseSummary> | null)?.supplier_count || 0),
-          total_local: Number((result.meta.summary as Partial<PurchaseSummary> | null)?.total_local || 0),
-          local_currency: String((result.meta.summary as Partial<PurchaseSummary> | null)?.local_currency || ''),
-        });
+        setQuery('');
+        await loadPage(targetMode, 1, '');
       } catch (error) {
         if (!active) return;
         setDocuments([]);
@@ -312,19 +308,42 @@ export default function App() {
     } catch (error) { setNotice(error instanceof Error ? error.message : 'تعذر تغيير اللغة'); }
   }
 
+  // Loads one page; a reply that arrives after a newer request is ignored.
+  async function loadPage(kind: 'request' | 'order', pageNo: number, search: string) {
+    window.clearTimeout(searchTimer.current);
+    const ticket = ++listRequest.current;
+    const endpoint = kind === 'request' ? 'requests' : 'orders';
+    const result = await api<Record<string, unknown>>(`/purchasing/${endpoint}?page_no=${pageNo}&page_size=${PAGE_SIZE}&q=${encodeURIComponent(search.trim())}`);
+    const rows = normalizeDocuments(result.data, kind);
+    if (ticket !== listRequest.current) return rows;
+    setDocuments(rows);
+    setPage(pageNo);
+    setMatched(Number(result.meta.matched_records ?? result.meta.total_records));
+    const next = result.meta.summary as Partial<PurchaseSummary> | null;
+    setSummary(current => next ? {
+      total_records: result.meta.total_records,
+      pending_count: Number(next.pending_count || 0),
+      supplier_count: Number(next.supplier_count || 0),
+      total_local: Number(next.total_local || 0),
+      local_currency: String(next.local_currency || ''),
+    } : { ...current, total_records: result.meta.total_records });
+    return rows;
+  }
+
+  function showPage(pageNo: number, search: string) {
+    void loadPage(documentMode, pageNo, search).catch(error => setNotice(error instanceof Error ? error.message : t('تعذر تحديث قائمة المستندات', 'Could not refresh documents')));
+  }
+
+  function searchDocuments(value: string) {
+    setQuery(value);
+    window.clearTimeout(searchTimer.current);
+    searchTimer.current = window.setTimeout(() => showPage(1, value), 400);
+  }
+
   async function refreshDocuments() {
     setBusy(true);
     try {
-      const endpoint = documentMode === 'request' ? 'requests' : 'orders';
-      const result = await api<Record<string, unknown>>(`/purchasing/${endpoint}?page_no=1&page_size=100`);
-      setDocuments(normalizeDocuments(result.data, documentMode));
-      setSummary({
-        total_records: result.meta.total_records,
-        pending_count: Number((result.meta.summary as Partial<PurchaseSummary> | null)?.pending_count || 0),
-        supplier_count: Number((result.meta.summary as Partial<PurchaseSummary> | null)?.supplier_count || 0),
-        total_local: Number((result.meta.summary as Partial<PurchaseSummary> | null)?.total_local || 0),
-        local_currency: String((result.meta.summary as Partial<PurchaseSummary> | null)?.local_currency || ''),
-      });
+      await loadPage(documentMode, page, query);
       setNotice('');
     } catch (error) { setNotice(error instanceof Error ? error.message : t('تعذر تحديث قائمة المستندات', 'Could not refresh documents')); }
     finally { setBusy(false); }
@@ -349,17 +368,8 @@ export default function App() {
 
     setBusy(true);
     try {
-      const endpoint = createdDocument.kind === 'request' ? 'requests' : 'orders';
-      const result = await api<Record<string, unknown>>(`/purchasing/${endpoint}?page_no=1&page_size=100`);
-      const refreshed = normalizeDocuments(result.data, createdDocument.kind);
-      setDocuments(refreshed);
-      setSummary({
-        total_records: result.meta.total_records,
-        pending_count: Number((result.meta.summary as Partial<PurchaseSummary> | null)?.pending_count || 0),
-        supplier_count: Number((result.meta.summary as Partial<PurchaseSummary> | null)?.supplier_count || 0),
-        total_local: Number((result.meta.summary as Partial<PurchaseSummary> | null)?.total_local || 0),
-        local_currency: String((result.meta.summary as Partial<PurchaseSummary> | null)?.local_currency || ''),
-      });
+      setQuery('');
+      const refreshed = await loadPage(createdDocument.kind, 1, '');
       const created = refreshed.find(row => row.SER === createdDocument.doc_ser);
       if (created) await selectDocument(created);
       const label = createdDocument.kind === 'request' ? t('طلب الشراء', 'Purchase request') : t('أمر الشراء', 'Purchase order');
@@ -375,7 +385,6 @@ export default function App() {
 
   if (!session) return <Login onSubmit={signIn} notice={notice} busy={busy} />;
 
-  const filteredDocuments = documents.filter(row => `${row.NO} ${row.V_CODE || ''} ${row.V_NAME || ''}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
   const pendingCount = summary.pending_count;
   const supplierCount = summary.supplier_count;
   const total = lines.reduce((sum, line) => sum + Number(line.AMT || 0), 0);
@@ -476,9 +485,9 @@ export default function App() {
 
           <section className="documents-section">
             <div className="section-heading">
-              <div><h2>{documentMode === 'request' ? t('سجل طلبات الشراء', 'Purchase request register') : t('سجل أوامر الشراء', 'Purchase order register')}</h2><span className="count-pill">{filteredDocuments.length}</span></div>
+              <div><h2>{documentMode === 'request' ? t('سجل طلبات الشراء', 'Purchase request register') : t('سجل أوامر الشراء', 'Purchase order register')}</h2><span className="count-pill">{matched}</span></div>
               <div className="table-tools">
-                <label className="search-box"><Search size={16} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder={documentMode === 'request' ? t('ابحث برقم الطلب أو المورد', 'Search request or supplier') : t('ابحث برقم الأمر أو المورد', 'Search order or supplier')} /></label>
+                <label className="search-box"><Search size={16} /><input value={query} onChange={event => searchDocuments(event.target.value)} placeholder={documentMode === 'request' ? t('ابحث برقم الطلب أو المورد', 'Search request or supplier') : t('ابحث برقم الأمر أو المورد', 'Search order or supplier')} /></label>
                 <button className="icon-button subtle" title={t('المزيد', 'More')}><MoreHorizontal size={18} /></button>
               </div>
             </div>
@@ -486,13 +495,17 @@ export default function App() {
             <div className="table-wrap">
               <table>
                 <thead><tr><th>{documentMode === 'request' ? t('رقم الطلب', 'Request no.') : t('رقم الأمر', 'Order no.')}</th><th>{t('التاريخ', 'Date')}</th><th>{t('المورد', 'Supplier')}</th><th>{t('الإجمالي', 'Total')}</th><th>{t('الحالة', 'Status')}</th><th aria-label={t('إجراءات', 'Actions')} /></tr></thead>
-                <tbody>{filteredDocuments.map(row => <tr key={row.SER} className={selected?.SER === row.SER ? 'selected-row' : ''} onClick={() => void selectDocument(row)}>
+                <tbody>{documents.map(row => <tr key={row.SER} className={selected?.SER === row.SER ? 'selected-row' : ''} onClick={() => void selectDocument(row)}>
                   <td><span className="doc-id">{documentMode === 'request' ? 'PR' : 'PO'}-{row.NO}</span><span className="doc-serial">SER {row.SER}</span></td><td>{row.DATE}</td><td><span className="customer-name">{row.V_NAME || t('غير محدد', 'Unassigned')}</span><span className="doc-serial">{row.V_CODE}</span></td><td className="amount-cell">{Number(row.TOTAL || 0).toLocaleString()} <small>{row.CUR_CODE || currency}</small></td><td><span className={`status ${row.APPROVED ? 'approved' : 'draft'}`}><i />{row.APPROVED ? t('معتمد', 'Approved') : t('بانتظار الاعتماد', 'Pending')}</span></td><td><button className="row-more" title={t('فتح التفاصيل', 'Open details')}><ArrowLeft size={15} /></button></td>
                 </tr>)}</tbody>
               </table>
-              {!filteredDocuments.length && <div className="empty-state">{documents.length ? t('لا توجد نتائج مطابقة', 'No matching results') : documentMode === 'request' ? t('لا توجد طلبات شراء لهذه السنة والنشاط والفرع', 'No purchase requests for this year, activity and branch') : t('لا توجد أوامر شراء لهذه السنة والنشاط والفرع', 'No purchase orders for this year, activity and branch')}</div>}
+              {!documents.length && <div className="empty-state">{query.trim() ? t('لا توجد نتائج مطابقة', 'No matching results') : documentMode === 'request' ? t('لا توجد طلبات شراء لهذه السنة والنشاط والفرع', 'No purchase requests for this year, activity and branch') : t('لا توجد أوامر شراء لهذه السنة والنشاط والفرع', 'No purchase orders for this year, activity and branch')}</div>}
             </div>
-            <div className="table-footer"><span>{t(`عرض ${filteredDocuments.length} من ${summary.total_records}`, `Showing ${filteredDocuments.length} of ${summary.total_records}`)}</span><div><button disabled><ArrowRight size={14} /></button><span>1 / 1</span><button disabled><ArrowLeft size={14} /></button></div></div>
+            <div className="table-footer"><span>{t(`عرض ${documents.length} من ${matched}`, `Showing ${documents.length} of ${matched}`)}</span><div>
+              <button type="button" aria-label={t('الصفحة السابقة', 'Previous page')} disabled={page <= 1} onClick={() => showPage(page - 1, query)}>{isArabic ? <ArrowRight size={14} /> : <ArrowLeft size={14} />}</button>
+              <span>{page} / {Math.max(1, Math.ceil(matched / PAGE_SIZE))}</span>
+              <button type="button" aria-label={t('الصفحة التالية', 'Next page')} disabled={page >= Math.ceil(matched / PAGE_SIZE)} onClick={() => showPage(page + 1, query)}>{isArabic ? <ArrowLeft size={14} /> : <ArrowRight size={14} />}</button>
+            </div></div>
           </section>
 
           <section className="detail-section">
