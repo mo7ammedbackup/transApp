@@ -7,3 +7,4 @@ dist/
 frontend/android/.gradle/
 frontend/android/build/
 frontend/android/app/build/
+backend/data/

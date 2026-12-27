@@ -9,6 +9,7 @@ import { resolveSchema, resolveSchemaForContext } from './security/schema.js';
 import { closeSchemaPool, getOracleDriver, initializeSchemaPool, withSchemaConnection } from './oracle/pool.js';
 import { assertOracleUserActive, assertUserActiveStatus, InactiveUserError, MissingUserError } from './security/active-user.js';
 import { createSessionRevocations } from './security/session-revocations.js';
+import { fileURLToPath } from 'node:url';
 import { decryptLegacyPassword } from './security/legacy-password.js';
 import { buildSafeFilter } from './security/safe-filter.js';
 import { envelope, failure } from './common/envelope.js';
@@ -36,7 +37,8 @@ if (process.env.NODE_ENV === 'production' && corsOrigins.length === 0) {
   throw new Error('Set CORS_ORIGIN to the allowed web and Android app origins before starting in production');
 }
 const cacheTtl = 15 * 60 * 1000;
-const sessionRevocations = createSessionRevocations();
+const sessionRevocations = createSessionRevocations(process.env.SESSION_REVOCATIONS_FILE
+  || fileURLToPath(new URL('../data/revoked-sessions.json', import.meta.url)));
 const loginSchema = z.object({
   username: z.string().min(1).max(64), password: z.string().min(1).max(128),
   branch_no: z.string().min(1).max(10),
@@ -667,6 +669,12 @@ app.get('/api/v1/purchasing/access', async (req, res) => {
     console.error('Oracle purchasing access lookup failed:', error?.code || error?.message || error?.name || 'unknown error');
     res.status(503).json(failure(503, 'تعذر تحميل صلاحيات المشتريات من Oracle', req.session.db_schema));
   }
+});
+
+// These routes only serve sample data, so they do not exist when connected to Oracle.
+app.use(['/api/v1/lookups', '/api/v1/items', '/api/v1/customers', '/api/v1/sales'], (_req, res, next) => {
+  if (process.env.DEMO_MODE !== 'false') return next();
+  return res.status(404).json({ status: { success: false, message: 'Not available in Oracle mode' } });
 });
 
 app.get('/api/v1/lookups/:tableName', (req, res) => {
